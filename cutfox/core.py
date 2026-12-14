@@ -99,6 +99,22 @@ def read_lines(name):
         return [l.strip() for l in f if l.strip() and not l.strip().startswith("# ") and l.strip() != "#"]
 
 
+_FC = None
+
+
+def fc_script():
+    """Как передать граф фильтров из файла: ffmpeg 7+ — «-/filter_complex», старые — «-filter_complex_script»."""
+    global _FC
+    if _FC is None:
+        try:
+            r = subprocess.run([FFMPEG, "-hide_banner", "-h", "long"], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=20, **NOWIN)
+            _FC = "-filter_complex_script" if "filter_complex_script" in r.stdout else "-/filter_complex"
+        except Exception:
+            _FC = "-/filter_complex"
+    return _FC
+
+
 def run(cmd, **kw):
     return subprocess.run(cmd, **NOWIN, **kw)
 
@@ -696,7 +712,7 @@ def render(src, pr, dst, S=None, preview=None, on_progress=None, on_line=log):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         part = dst + ".part.mp4"
         cmd = [FFMPEG, "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", src] + extra_in + [
-               "-filter_complex_script", "graph.txt"] + maps + ["-c:v", "libx264"] + enc + [
+               fc_script(), "graph.txt"] + maps + ["-c:v", "libx264"] + enc + [
                "-profile:v", "high", "-movflags", "+faststart", part]
         p = subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              encoding="utf-8", errors="replace", **NOWIN)

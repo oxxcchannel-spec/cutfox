@@ -617,7 +617,7 @@ def render(e, dst, S=None, on_progress=None, on_line=C.log):
         part = dst + ".part.mp4"
         def run_ff(enc):
             cmd = [C.FFMPEG, "-v", "error", "-nostats", "-progress", "pipe:1", "-y"] + inputs + extra + [
-                   "-filter_complex_script", "graph.txt", "-map", "[vout]", "-map", "[aout]"] + enc + [
+                   C.fc_script(), "graph.txt", "-map", "[vout]", "-map", "[aout]"] + enc + [
                    "-r", "30", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", f"{total:.3f}", part]
             p = subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                  encoding="utf-8", errors="replace", **C.NOWIN)
