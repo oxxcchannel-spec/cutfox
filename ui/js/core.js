@@ -134,15 +134,21 @@ async function poll(id) {
 	jobs[id] = j; renderJobs();
 	if (j.state === "идёт" || j.state === "ждёт") return setTimeout(() => poll(id), 600);
 	if (j.state === "готово") onJobDone(j);
+	else if (j.state === "отменено") { toast(`Отменено: ${j.kind}`); const p = pendingIns[j.id]; if (p) { p.btn.disabled = false; p.btn.textContent = "＋ Добавить"; delete pendingIns[j.id]; } if (j.kind === "автонарезка" || j.kind === "новый монтаж") refresh(true); }
 	else if (j.state === "ошибка") { toast("Ошибка: " + (j.error || "").slice(0, 140)); const p = pendingIns[j.id]; if (p) { p.btn.disabled = false; p.btn.textContent = "＋ Добавить"; delete pendingIns[j.id]; } }
 }
 function renderJobs() {
 	const run = Object.values(jobs).filter(j => j.state === "идёт" || j.state === "ждёт");
 	const jb = $("#jobsBtn"); if (jb) { $("#jobsN").textContent = run.length ? run.map(j => j.kind + " " + Math.round((j.progress || 0) * 100) + "%").join(", ") : "задачи"; jb.classList.toggle("main", run.length > 0); }
 	const list = Object.values(jobs).sort((a, b) => b.t - a.t).slice(0, 8);
-	$("#jobs").innerHTML = list.map(j => `<div class="job ${j.state === "ошибка" ? "err" : ""}"><b>${esc(j.kind)}</b> · ${esc(j.state)}${j.state === "ошибка" ? ": " + esc((j.error || "").slice(0, 160)) : ""}
+	const live = j => j.state === "идёт" || j.state === "ждёт";
+	$("#jobs").innerHTML = (list.length ? `<div class="row" style="justify-content:space-between;margin-bottom:6px"><b style="font-size:12px">Задачи</b><span class="row" style="gap:4px">${run.length ? `<button class="btn sm" data-jstopall>⏹ Остановить все</button>` : ""}<button class="btn sm" data-jclear>Очистить</button></span></div>` : `<div class="hint" style="margin:0">Задач нет</div>`)
+		+ list.map(j => `<div class="job ${j.state === "ошибка" ? "err" : ""} ${j.state === "отменено" ? "off" : ""}"><div class="row" style="gap:6px"><span style="flex:1"><b>${esc(j.kind)}</b> · ${esc(j.state)}${live(j) ? " " + Math.round((j.progress || 0) * 100) + "%" : ""}</span>${live(j) ? `<button class="btn sm jx" data-jcancel="${j.id}" title="Остановить задачу">✕</button>` : ""}</div>${j.state === "ошибка" ? `<div>${esc((j.error || "").slice(0, 160))}</div>` : ""}
 		<div style="opacity:.8">${esc((j.log || []).slice(-1)[0] || "")}</div>
-		${j.state === "идёт" || j.state === "ждёт" ? `<div class="bar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>` : ""}</div>`).join("");
+		${live(j) ? `<div class="bar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>` : ""}</div>`).join("");
+	$$("#jobs [data-jcancel]").forEach(b => b.onpointerdown = async e => { e.stopPropagation(); b.disabled = true; await api("/api/job/cancel", { id: b.dataset.jcancel }); });
+	const sa = $("#jobs [data-jstopall]"); if (sa) sa.onpointerdown = async e => { e.stopPropagation(); for (const j of run) await api("/api/job/cancel", { id: j.id }); };
+	const cl = $("#jobs [data-jclear]"); if (cl) cl.onpointerdown = async e => { e.stopPropagation(); await api("/api/jobs/clear", {}); for (const k in jobs) if (!live(jobs[k])) delete jobs[k]; renderJobs(); };
 	const b = $("#recBtn"); if (b) { const r = Object.values(jobs).find(j => j.kind === "субтитры" && (j.state === "идёт" || j.state === "ждёт")); b.textContent = r ? `🧠 ${Math.round((r.progress || 0) * 100)}%` : "🧠 Субтитры"; }
 	const e = $("#expBar"); if (e) { const r = Object.values(jobs).find(j => j.kind === "сборка" && (j.state === "идёт" || j.state === "ждёт")); e.style.display = r ? "" : "none"; if (r) e.querySelector("i").style.width = Math.round((r.progress || 0) * 100) + "%"; }
 }
@@ -414,7 +420,8 @@ function drawTexts(ctx, t) {
 		if (x.anim === "pop" && age < 0.2) k = age < 0.12 ? 0.6 + 0.48 * age / 0.12 : 1.08 - 0.08 * (age - 0.12) / 0.08;
 		if (x.anim === "fade") al = Math.min(1, age / 0.2, (x.start + x.dur - t) / 0.2);
 		ctx.save(); ctx.globalAlpha = Math.max(0, al); ctx.translate(x.x, x.y); ctx.scale(k, k);
-		ctx.font = `${size * 0.8}px ${x.font === "bold" ? "'Rubik Mono One', sans-serif" : `'${S.субтитры.шрифт || "Montserrat ExtraBold"}'`}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+		const fam = x.family || (x.font === "bold" ? "Rubik Mono One" : S.субтитры.шрифт || "Montserrat ExtraBold"); if (x.family) ensureFont(x.family);
+		ctx.font = `${size * 0.8}px '${fam}', sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
 		const lines = String(x.text || "").split("\n"), lh = size * 0.95, w = Math.max(...lines.map(l => ctx.measureText(l).width));
 		const h = lines.length * lh, y0 = -h / 2 + lh / 2;
 		if (x.bg) { ctx.fillStyle = x.bg + "D0"; const p = size * 0.2; ctx.fillRect(-w / 2 - p, -h / 2 - p, w + 2 * p, h + 2 * p); }
@@ -933,14 +940,14 @@ function textPanel(box, x) {
 		<span>Начало / длина, с</span><div class="row"><input type="number" step="0.05" data-t="start" value="${x.start}"><input type="number" step="0.05" min="0.2" data-t="dur" value="${x.dur}"><button class="btn sm" id="xNow">сюда</button></div>
 		<span>Размер</span><input type="range" min="30" max="220" step="2" data-t="size" value="${x.size}">
 		<span>Цвет</span><div class="row color"><input type="color" data-ts="color" value="${x.color}"><label class="sw" style="margin:0 0 0 10px;gap:6px"><span>плашка</span><input type="checkbox" id="xBgOn" ${x.bg ? "checked" : ""}></label><input type="color" data-ts="bg" value="${x.bg || "#000000"}"></div>
-		<span>Шрифт</span><select data-ts="font"><option value="mc" ${x.font !== "bold" ? "selected" : ""}>Minecraft</option><option value="bold" ${x.font === "bold" ? "selected" : ""}>Жирный</option></select>
+		<span>Шрифт</span><select data-ts="family"><option value="">как у субтитров</option>${FONTS.map(f => `<option value="${esc(f.family)}" ${(x.family || (x.font === "bold" ? "Rubik Mono One" : "")) === f.family ? "selected" : ""}>${esc(f.family)}</option>`).join("")}</select>
 		<span>Появление</span><select data-ts="anim">${["pop", "fade", "нет"].map(a => `<option value="${a}" ${x.anim === a ? "selected" : ""}>${{ pop: "выпрыгивает", fade: "плавно", "нет": "сразу" }[a]}</option>`).join("")}</select>
 		</div><div class="hint">Положение — двигай текст мышкой прямо на телефоне. Новая строка — Enter.</div>
 		<div class="row" style="margin-top:8px"><button class="btn sm" id="xDel">🗑 Удалить</button></div>`;
 	let snap = null; const beg = () => { if (!snap) snap = JSON.stringify(ED); }, end = () => { if (snap) { hist.push(snap); fut = []; } snap = null; afterChange(); };
 	$("#txT").onfocus = beg; $("#txT").oninput = () => { x.text = $("#txT").value; renderTimelineSoon(); }; $("#txT").onchange = end; $("#txT").onkeydown = e => e.stopPropagation();
 	$$("#panel [data-t]").forEach(i => { i.onfocus = i.onpointerdown = beg; i.oninput = () => { x[i.dataset.t] = +i.value; }; i.onchange = end; });
-	$$("#panel [data-ts]").forEach(i => { i.onfocus = i.onpointerdown = beg; i.oninput = () => { if (i.dataset.ts === "bg" && !$("#xBgOn").checked) return; x[i.dataset.ts] = i.value; }; i.onchange = end; });
+	$$("#panel [data-ts]").forEach(i => { i.onfocus = i.onpointerdown = beg; i.oninput = () => { if (i.dataset.ts === "bg" && !$("#xBgOn").checked) return; x[i.dataset.ts] = i.value; if (i.dataset.ts === "family") { x.font = "mc"; ensureFont(i.value); } }; i.onchange = end; });
 	$("#xBgOn").onchange = () => { pushHist(); x.bg = $("#xBgOn").checked ? $("[data-ts=bg]").value : ""; afterChange(); };
 	$("#xNow").onclick = () => { pushHist(); x.start = Math.floor(P.t * 100) / 100; afterChange(); };
 	$("#xDel").onclick = delSel;

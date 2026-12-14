@@ -334,26 +334,48 @@ def atempo(speed):
 
 
 _enc = None
+ENC_NAMES = {"nvenc": "видеокарта NVIDIA (NVENC)", "qsv": "видеокарта Intel (QuickSync)", "amf": "видеокарта AMD (AMF)", "x264": "процессор (x264)"}
+
+
+def _enc_works(codec):
+    r = C.run([C.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=1080x1920:d=0.3:r=30", "-c:v", codec,
+               "-f", "null", "-"], capture_output=True, timeout=30)
+    return r.returncode == 0
+
+
 def pick_encoder(S, on_line=C.log):
-    """Кодер видео: Intel QuickSync, если работает, иначе x264."""
+    """Кодер видео: видеокарта (NVIDIA → Intel → AMD), если работает, иначе процессор."""
     global _enc
     mode = S["видео"].get("кодер", "авто")
     if mode == "процессор":
         return "x264"
     if _enc is None:
-        r = C.run([C.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:d=0.2", "-c:v", "h264_qsv",
-                   "-f", "null", "-"], capture_output=True)
-        _enc = "qsv" if r.returncode == 0 else "x264"
-        on_line("Кодер видео: " + ("видеокарта Intel (QuickSync)" if _enc == "qsv" else "процессор (x264)"))
+        _enc = "x264"
+        for name, codec in (("nvenc", "h264_nvenc"), ("qsv", "h264_qsv"), ("amf", "h264_amf")):
+            try:
+                if _enc_works(codec):
+                    _enc = name; break
+            except Exception:
+                pass
+        on_line("Кодер видео: " + ENC_NAMES[_enc])
     return _enc
 
 
 def enc_args(S, on_line=C.log):
     V = S["видео"]; q = V.get("скорость", "быстро")
-    if pick_encoder(S, on_line) == "qsv":
+    e = pick_encoder(S, on_line)
+    if e == "nvenc":
+        cq = {"быстро": 25, "баланс": 23, "качество": 21}.get(q, 24)
+        return ["-c:v", "h264_nvenc", "-preset", {"быстро": "p2", "баланс": "p4", "качество": "p6"}.get(q, "p3"), "-tune", "hq",
+                "-rc", "vbr", "-cq", str(cq), "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M", "-pix_fmt", "yuv420p"]
+    if e == "qsv":
         gq = {"быстро": 24, "баланс": 22, "качество": 20}.get(q, 23)
         return ["-c:v", "h264_qsv", "-preset", "veryfast" if q == "быстро" else "medium", "-global_quality", str(gq),
                 "-look_ahead", "0", "-pix_fmt", "nv12"]
+    if e == "amf":
+        qp = {"быстро": 24, "баланс": 22, "качество": 20}.get(q, 23)
+        return ["-c:v", "h264_amf", "-quality", "speed" if q == "быстро" else "balanced", "-rc", "cqp",
+                "-qp_i", str(qp), "-qp_p", str(qp + 2), "-pix_fmt", "yuv420p"]
     preset = {"быстро": "veryfast", "баланс": "faster", "качество": "medium"}.get(q, "veryfast")
     return ["-c:v", "libx264", "-preset", preset, "-crf", str(V.get("качество_crf", 20)), "-pix_fmt", "yuv420p"]
 
@@ -639,11 +661,13 @@ def render(e, dst, S=None, on_progress=None, on_line=C.log):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         part = dst + ".part.mp4"
         def run_ff(enc):
-            cmd = [C.FFMPEG, "-v", "error", "-nostats", "-progress", "pipe:1", "-y"] + inputs + extra + [
+            thr = str(max(2, os.cpu_count() or 4))
+            cmd = [C.FFMPEG, "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-filter_complex_threads", thr,
+                   "-filter_threads", thr] + inputs + extra + [
                    C.fc_script(), "graph.txt", "-map", "[vout]", "-map", "[aout]"] + enc + [
                    "-r", "30", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", f"{total:.3f}", part]
-            p = subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                 encoding="utf-8", errors="replace", **C.NOWIN)
+            p = C.popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                        encoding="utf-8", errors="replace")
             for line in p.stdout:
                 if line.startswith("out_time_us=") and on_progress:
                     try:
@@ -654,7 +678,7 @@ def render(e, dst, S=None, on_progress=None, on_line=C.log):
             return p.returncode, err
         enc = enc_args(S, on_line)
         rc, err = run_ff(enc)
-        if rc != 0 and "h264_qsv" in enc:
+        if rc != 0 and enc[1] != "libx264":
             global _enc
             on_line("Видеокарта не справилась — собираю на процессоре")
             _enc = "x264"
@@ -664,6 +688,12 @@ def render(e, dst, S=None, on_progress=None, on_line=C.log):
         os.replace(part, dst)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        p_ = dst + ".part.mp4"
+        if os.path.exists(p_):
+            try:
+                os.remove(p_)
+            except OSError:
+                pass
     return {"len": round(total, 2)}
 
 

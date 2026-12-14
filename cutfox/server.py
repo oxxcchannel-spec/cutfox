@@ -96,18 +96,27 @@ def save_templates(t):
         json.dump(t, f, ensure_ascii=False, indent=1)
 
 
+_FONT_CACHE = {}
+
+
 def fonts_list():
+    """Шрифты программы и пользователя; имена читаются из файлов один раз (кэш по времени изменения)."""
     out = []
-    from fontTools.ttLib import TTFont
     for d in (P.FONTS, P.USER_FONTS):
         if os.path.isdir(d):
             for f in sorted(os.listdir(d)):
                 if f.lower().endswith((".ttf", ".otf")):
-                    try:
-                        fam = TTFont(os.path.join(d, f), lazy=True)["name"].getDebugName(1)
-                    except Exception:
-                        continue
-                    out.append({"family": fam, "file": P.virt(os.path.join(d, f))})
+                    path = os.path.join(d, f)
+                    key = (path, os.path.getmtime(path))
+                    if key not in _FONT_CACHE:
+                        try:
+                            from fontTools.ttLib import TTFont
+                            _FONT_CACHE[key] = TTFont(path, lazy=True)["name"].getDebugName(1)
+                        except Exception:
+                            _FONT_CACHE[key] = None
+                    if _FONT_CACHE[key]:
+                        out.append({"family": _FONT_CACHE[key], "file": P.virt(path)})
+    out.sort(key=lambda x: (not x["file"].startswith("data/"), x["family"].lower()))
     return out
 
 
@@ -426,14 +435,25 @@ def p_mcfont(h, d):
     return J.new_job("шрифт", "minecraft", lambda line, prog: mcfont.build())
 
 
+@route(POST, "/api/job/cancel")
+def p_job_cancel(h, d):
+    return {"ok": J.cancel(d["id"])}
+
+
+@route(POST, "/api/jobs/clear")
+def p_jobs_clear(h, d):
+    J.clear(); return {"ok": True}
+
+
 @route(POST, "/api/update/install")
 def p_update_install(h, d):
     from . import updater
     def fn(line, prog):
-        updater.install(d["url"], prog)
-        line("Устанавливаю обновление — Cutfox перезапустится")
-        threading.Timer(1.5, lambda: os._exit(0)).start()
-        return "ok"
+        mode = updater.install(d["url"], prog, d.get("mode") or "full", d.get("version"))
+        line("Обновление установлено — Cutfox перезапускается" if mode == "patch" else "Устанавливаю обновление — Cutfox перезапустится")
+        if mode != "patch":
+            threading.Timer(1.5, lambda: os._exit(0)).start()
+        return mode
     return J.new_job("обновление", "cutfox", fn)
 
 

@@ -47,6 +47,16 @@ jobs:
           $v = (Select-String -Path cutfox/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
           "version=$v" >> $env:GITHUB_OUTPUT
 
+      - name: Версия движка и архив быстрого обновления
+        shell: pwsh
+        run: |
+          python -c "import hashlib,sys; h=hashlib.sha256(); [h.update(open(f,'rb').read()) for f in ['requirements.txt','build/cutfox.spec','build/launch.py','build/installer.iss']]; h.update(sys.version.split()[0].rsplit('.',1)[0].encode()); open('build/runtime.txt','w').write(h.hexdigest()[:16])"
+          Get-Content build/runtime.txt
+          New-Item -ItemType Directory -Force dist | Out-Null
+          python -c "import zipfile,os; z=zipfile.ZipFile('dist/cutfox-app-${{ steps.ver.outputs.version }}.zip','w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.join(r,f)) for d in ('cutfox','ui','assets') for r,_,fs in os.walk(d) if '__pycache__' not in r for f in fs]; z.close()"
+          python -c "import json; json.dump({'version':'${{ steps.ver.outputs.version }}','runtime':open('build/runtime.txt').read().strip()}, open('dist/update.json','w'))"
+          Get-ChildItem dist
+
       - name: PyInstaller
         run: pyinstaller --noconfirm --distpath dist --workpath build/work build/cutfox.spec
 
@@ -60,6 +70,24 @@ jobs:
           if (Test-Path selftest.json) { Get-Content selftest.json }
           if ($p.ExitCode -ne 0) { throw "selftest failed: $($p.ExitCode)" }
 
+      - name: Проверка быстрого обновления (код из архива подхватывается)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP "cfd"; $a = Join-Path $d "app\9.9.9"
+          New-Item -ItemType Directory -Force $a | Out-Null
+          Expand-Archive (Get-Item dist/cutfox-app-*.zip).FullName $a -Force
+          $init = Join-Path $a "cutfox\__init__.py"
+          (Get-Content $init) -replace '__version__ = ".*"', '__version__ = "9.9.9"' | Set-Content $init -Encoding utf8
+          $env:CUTFOX_DATA = $d
+          Remove-Item selftest.json -ErrorAction SilentlyContinue
+          $p = Start-Process dist/Cutfox/Cutfox.exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(480000)) { $p.Kill(); throw "timeout" }
+          Get-Content selftest.json
+          $j = Get-Content selftest.json | ConvertFrom-Json
+          if ($j.api -ne "9.9.9") { throw "обновлённый код не подхватился: $($j.api)" }
+          if (-not $j.render) { throw "сборка ролика с обновлённым кодом не прошла" }
+
       - name: Установщик (Inno Setup)
         shell: pwsh
         run: |
@@ -70,7 +98,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Cutfox-Setup-${{ steps.ver.outputs.version }}
-          path: dist/Cutfox-Setup-*.exe
+          path: |
+            dist/Cutfox-Setup-*.exe
+            dist/cutfox-app-*.zip
+            dist/update.json
 
       - name: Релиз (если такой версии ещё нет)
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
@@ -81,4 +112,4 @@ jobs:
           $tag = "v${{ steps.ver.outputs.version }}"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) { Write-Host "$tag уже выпущен"; exit 0 }
-          gh release create $tag (Get-Item dist/Cutfox-Setup-*.exe).FullName --target ${{ github.sha }} --title "Cutfox ${{ steps.ver.outputs.version }}" --notes-file CHANGELOG.md
+          gh release create $tag (Get-Item dist/Cutfox-Setup-*.exe).FullName (Get-Item dist/cutfox-app-*.zip).FullName dist/update.json --target ${{ github.sha }} --title "Cutfox ${{ steps.ver.outputs.version }}" --notes-file CHANGELOG.md

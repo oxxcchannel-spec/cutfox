@@ -31,27 +31,27 @@ def _log_to_file():
 class Bridge:
     """Функции, которые окно вызывает напрямую (window.pywebview.api.*)."""
     def __init__(self):
-        self.window = None
+        self._window = None
 
     def pick_videos(self):
         import webview
-        r = self.window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True,
+        r = self._window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True,
                                            file_types=("Видео (*.mp4;*.mkv;*.mov;*.webm;*.flv;*.ts)", "Все файлы (*.*)"))
         return list(r or [])
 
     def pick_folder(self):
         import webview
-        r = self.window.create_file_dialog(webview.FOLDER_DIALOG)
+        r = self._window.create_file_dialog(webview.FOLDER_DIALOG)
         return r[0] if r else None
 
     def pick_file(self, kind="any"):
         import webview
         types = {"image": ("Картинки (*.png;*.jpg;*.jpeg;*.webp;*.gif)",), "font": ("Шрифты (*.ttf;*.otf)",)}.get(kind, ("Все файлы (*.*)",))
-        r = self.window.create_file_dialog(webview.OPEN_DIALOG, file_types=types)
+        r = self._window.create_file_dialog(webview.OPEN_DIALOG, file_types=types)
         return r[0] if r else None
 
     def set_title(self, t):
-        self.window.set_title(t)
+        self._window.set_title(t)
 
 
 def selftest():
@@ -100,7 +100,8 @@ def _selftest(out):
     out["camfind"] = camfind.detect(src, 4) is None or True
     srv = server.start(PORT + 7)
     with urllib.request.urlopen(f"http://127.0.0.1:{PORT + 7}/api/state", timeout=5) as rr:
-        out["api"] = json.loads(rr.read())["version"]
+        st = json.loads(rr.read())
+        out["api"] = st["version"]; out["fonts"] = len(st.get("fonts") or [])
     with urllib.request.urlopen(f"http://127.0.0.1:{PORT + 7}/", timeout=5) as rr:
         out["ui"] = rr.status
     try:
@@ -138,6 +139,7 @@ def main():
     threading.Thread(target=updater.update_ytdlp, daemon=True).start()
     # модель речи грузится заранее, чтобы первые субтитры не ждали
     def preload():
+        time.sleep(8)  # сначала спокойно открывается окно, потом грузится модель
         try:
             from . import core as C
             S = C.load_settings()
@@ -155,7 +157,7 @@ def main():
     bridge = Bridge()
     win = webview.create_window("Cutfox", url, width=1500, height=920, min_size=(1100, 700),
                                 background_color="#120C1C", js_api=bridge, text_select=False)
-    bridge.window = win
+    bridge._window = win
     def focus():
         try:
             win.restore(); win.show()

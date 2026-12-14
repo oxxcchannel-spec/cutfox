@@ -15,6 +15,9 @@ APP = "Cutfox"
 FROZEN = getattr(sys, "frozen", False)
 RES = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE_DIR = os.path.dirname(sys.executable) if FROZEN else RES
+# Папка с кодом, интерфейсом и шрифтами. Обновления кладут новую версию в DATA\app\<версия>,
+# поэтому интерфейс и шрифты ищутся рядом с текущим кодом, а не в папке установки.
+APPDIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _data_dir():
@@ -85,11 +88,20 @@ FFPROBE = _tool("ffprobe")
 _ytdlp_exe = os.path.join(BIN, "yt-dlp.exe" if os.name == "nt" else "yt-dlp")
 YTDLP = [_ytdlp_exe] if os.path.exists(_ytdlp_exe) else [sys.executable, "-m", "yt_dlp"]
 
-UI = os.path.join(RES, "ui")
-ASSETS = os.path.join(RES, "assets")
+UI = os.path.join(APPDIR, "ui")
+ASSETS = os.path.join(APPDIR, "assets")
 FONTS = os.path.join(ASSETS, "fonts")
 
-ROOTS = {"work": WORK, "data": DATA, "res": RES}
+ROOTS = {"work": WORK, "data": DATA, "res": APPDIR}
+
+
+def runtime_id():
+    """Версия «движка» (Python, библиотеки, ffmpeg). Обновление без переустановки возможно только при совпадении."""
+    try:
+        with open(os.path.join(RES, "runtime.txt"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return "dev"
 
 
 def ensure():

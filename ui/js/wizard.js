@@ -17,7 +17,7 @@ async function openWizard(f) {
 		() => `<h2 class="mc">Субтитры</h2><div class="f"><label>Распознавание речи</label><div class="kinds">
 			<div class="kind ${W.model === "small" ? "on" : ""}" data-m="small">Быстро (~480 МБ)</div><div class="kind ${W.model === "large-v3-turbo" ? "on" : ""}" data-m="large-v3-turbo">Точнее (~1.6 ГБ)</div></div>
 			<p class="hint">Модель скачается один раз при первых субтитрах.</p></div>
-			<div class="f"><label>Шрифт субтитров</label><div class="kinds">${FONTS.map(x => `<div class="kind ${W.font === x.family ? "on" : ""}" data-f="${esc(x.family)}" style="font-family:'${esc(x.family)}'">${esc(x.family)}</div>`).join("")}</div></div>
+			<div class="f"><label>Шрифт субтитров</label><div class="fgrid" id="wFonts">${fontGridHTML(W.font)}</div></div>
 			${f.minecraft && !f.mcfont ? `<label class="sw"><span>⛏ Сделать шрифт из твоего Minecraft (он установлен на этом компьютере)</span><input type="checkbox" id="wMc" ${W.mc ? "checked" : ""}></label>` : ""}`,
 		() => `<h2 class="mc">Хештеги</h2><div class="f"><label>Добавляются к подписи каждого ролика</label><textarea id="wTags" rows="3">${esc(W.tags)}</textarea></div>
 			${f.old ? `<label class="sw"><span>📦 Перенести всё из старой «Aurora Clips» (${esc(f.old)}): клипы, монтажи, вставки, модель речи</span><input type="checkbox" id="wMig" ${W.migrate ? "checked" : ""}></label>` : ""}
@@ -29,7 +29,7 @@ async function openWizard(f) {
 		$$("#modalBody [data-l]").forEach(e => e.onclick = () => { W.lang = e.dataset.l; draw(); });
 		$$("#modalBody [data-t]").forEach(e => e.onclick = () => { W.type = e.dataset.t; draw(); });
 		$$("#modalBody [data-m]").forEach(e => e.onclick = () => { W.model = e.dataset.m; draw(); });
-		$$("#modalBody [data-f]").forEach(e => e.onclick = () => { W.font = e.dataset.f; draw(); });
+		bindFontGrid($("#wFonts"), fam => { W.font = fam; });
 		const keep = () => { if ($("#wCh")) W.channel = $("#wCh").value.trim(); if ($("#wTags")) W.tags = $("#wTags").value; if ($("#wMc")) W.mc = $("#wMc").checked; if ($("#wMig")) W.migrate = $("#wMig").checked; };
 		$("#modalBody").querySelectorAll("input,textarea").forEach(i => i.onkeydown = e => e.stopPropagation());
 		$("#wBack").onclick = () => { keep(); W.step--; draw(); };
@@ -56,7 +56,11 @@ async function checkUpdate() {
 	const u = await api("/api/update");
 	if (!u.newer) return;
 	const b = document.createElement("button"); b.className = "btn sm main"; b.id = "updBtn";
-	b.textContent = `⬆ Обновить до ${u.latest}`; b.title = u.notes || "";
-	b.onclick = async () => { if (!confirm(`Установить Cutfox ${u.latest}? Программа перезапустится.`)) return; startJob(await api("/api/update/install", { url: u.url })); toast("Скачиваю обновление…"); };
+	const mb = u.size ? Math.max(1, Math.round(u.size / 1048576)) : null;
+	b.textContent = `⬆ Обновить до ${u.latest}` + (mb ? ` (${mb} МБ)` : ""); b.title = u.notes || "";
+	b.onclick = async () => {
+		if (!confirm(u.mode === "patch" ? `Обновить Cutfox до ${u.latest}? Скачается ${mb || "?"} МБ, программа перезапустится за пару секунд.` : `Установить Cutfox ${u.latest}? Нужна полная установка (поменялся движок), программа перезапустится.`)) return;
+		startJob(await api("/api/update/install", { url: u.url, mode: u.mode, version: u.latest })); toast("Скачиваю обновление…");
+	};
 	$("#hdr").insertBefore(b, $("#jobsBtn"));
 }

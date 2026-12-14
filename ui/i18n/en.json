@@ -544,5 +544,18 @@
 "справа снизу": "bottom right",
 "Камера": "Camera",
 "Делаю шортсы…": "Making shorts…",
-"Ищу лучшие моменты…": "Finding the best moments…"
+"Ищу лучшие моменты…": "Finding the best moments…",
+"Задач нет": "No tasks",
+"⏹ Остановить все": "⏹ Stop all",
+"Очистить": "Clear",
+"Остановить задачу": "Stop task",
+"отменено": "cancelled",
+"Отменено: {0}": "Cancelled: {0}",
+"как у субтитров": "same as subtitles",
+"Обновить Cutfox до {0}? Скачается {1} МБ, программа перезапустится за пару секунд.": "Update Cutfox to {0}? {1} MB will be downloaded, the app restarts in a couple of seconds.",
+"Обновление установлено — Cutfox перезапускается": "Update installed — Cutfox is restarting",
+"обновление": "update",
+"Привет! Hi": "Привет! Hi",
+"Кодер видео: видеокарта NVIDIA (NVENC)": "Video encoder: NVIDIA GPU (NVENC)",
+"Кодер видео: видеокарта AMD (AMF)": "Video encoder: AMD GPU (AMF)"
 }

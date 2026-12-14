@@ -117,8 +117,36 @@ def fc_script():
     return _FC
 
 
-def run(cmd, **kw):
-    return subprocess.run(cmd, **NOWIN, **kw)
+def run(cmd, check=False, capture_output=False, timeout=None, input=None, **kw):
+    """Как subprocess.run, но процесс привязан к текущей задаче — её можно отменить."""
+    from . import jobs as J
+    if capture_output:
+        kw.setdefault("stdout", subprocess.PIPE); kw.setdefault("stderr", subprocess.PIPE)
+    nowin = dict(NOWIN)
+    if input is not None:
+        nowin["stdin"] = subprocess.PIPE
+    p = subprocess.Popen(cmd, **nowin, **kw)
+    J.track(p)
+    try:
+        out, err = p.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill(); p.communicate()
+        raise
+    finally:
+        J.untrack(p)
+    J.check()
+    r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    if check and p.returncode:
+        raise subprocess.CalledProcessError(p.returncode, cmd, out, err)
+    return r
+
+
+def popen(cmd, **kw):
+    """Popen, привязанный к текущей задаче."""
+    from . import jobs as J
+    p = subprocess.Popen(cmd, **NOWIN, **kw)
+    J.track(p)
+    return p
 
 
 # ---------------------------------------------------------------- ссылки
@@ -129,8 +157,8 @@ def download_link(url, on_line=None):
     cmd = YTDLP + ["--no-playlist", "--newline", "--print", "after_move:filepath"] + loc + [
         "-f", "best[ext=mp4]/best", "-o", out_tpl, url]
     before = set(os.listdir(IN_DIR))
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                         env=UTF8_ENV, **NOWIN)
+    p = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+              env=UTF8_ENV)
     path = None
     for line in p.stdout:
         line = line.rstrip()
@@ -171,8 +199,8 @@ def download_section(url, a, b, title, on_line=None, height=1080):
         "-f", f"best[height<={height}]/best", "--download-sections", f"*{hms(a)}-{hms(b)}", "--force-keyframes-at-cuts",
         "--merge-output-format", "mp4", "-o", out, url]
     before = set(os.listdir(IN_DIR))
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                         env=UTF8_ENV, **NOWIN)
+    p = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+              env=UTF8_ENV)
     path = None
     for line in p.stdout:
         line = line.rstrip()
@@ -252,8 +280,13 @@ def get_model(S, on_line=log):
             from faster_whisper import WhisperModel
             on_line(f"Загружаю модель распознавания ({name})…")
             _model = WhisperModel(name, device="cpu", compute_type="int8", download_root=P.MODELS,
-                                  cpu_threads=max(2, (os.cpu_count() or 4) - 2))
+                                  cpu_threads=max(2, min(12, (os.cpu_count() or 4) - 2)))
             _model_name = name
+            try:  # пакетный режим: куски речи распознаются пачкой — заметно быстрее на длинных отрезках
+                from faster_whisper import BatchedInferencePipeline
+                _model._batched = BatchedInferencePipeline(model=_model)
+            except Exception:
+                _model._batched = None
     return _model
 
 
@@ -263,18 +296,31 @@ def transcribe_array(audio, S, on_line=log, on_seg=None):
     names = [l for l in read_lines("словарь.txt") if "=" not in l]
     prompt = (S["распознавание"]["подсказка"] + " " + ", ".join(names)).strip()
     fast = S["распознавание"].get("точность", "быстро") == "быстро"
-    segs, info = model.transcribe(audio, language=S["распознавание"]["язык"] or None, word_timestamps=True,
-                                  vad_filter=True, vad_parameters={"min_silence_duration_ms": 300},
-                                  initial_prompt=prompt, beam_size=1 if fast else 5, best_of=1 if fast else 5,
-                                  temperature=0.0 if fast else [0.0, 0.2, 0.4], condition_on_previous_text=False)
-    words = []
-    for s in segs:
-        for w in s.words or []:
-            t = w.word.strip()
-            if t:
-                words.append({"w": t, "s": round(float(w.start), 3), "e": round(float(w.end), 3), "p": round(float(w.probability), 3)})
-        if on_seg:
-            on_seg(float(s.end))
+    kw = dict(language=S["распознавание"]["язык"] or None, word_timestamps=True, initial_prompt=prompt or None,
+              beam_size=1 if fast else 5, temperature=0.0 if fast else [0.0, 0.2, 0.4], condition_on_previous_text=False)
+
+    def collect(segs):
+        out = []
+        for s in segs:
+            for w in s.words or []:
+                t = w.word.strip()
+                if t:
+                    out.append({"w": t, "s": round(float(w.start), 3), "e": round(float(w.end), 3), "p": round(float(w.probability), 3)})
+            if on_seg:
+                on_seg(float(s.end))
+        return out
+    bat = getattr(model, "_batched", None)
+    if bat is not None and len(audio) > 16000 * 25:
+        try:
+            segs, info = bat.transcribe(audio, batch_size=8, vad_filter=True, best_of=1, **kw)
+            words = collect(segs)
+            words.sort(key=lambda w: w["s"])
+            return words
+        except Exception as ex:
+            log("пакетный режим не сработал, распознаю обычным:", ex)
+    segs, info = model.transcribe(audio, vad_filter=True, vad_parameters={"min_silence_duration_ms": 300},
+                                  best_of=1 if fast else 5, **kw)
+    words = collect(segs)
     return words
 
 
@@ -741,8 +787,8 @@ def render(src, pr, dst, S=None, preview=None, on_progress=None, on_line=log):
         cmd = [FFMPEG, "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", src] + extra_in + [
                fc_script(), "graph.txt"] + maps + ["-c:v", "libx264"] + enc + [
                "-profile:v", "high", "-movflags", "+faststart", part]
-        p = subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             encoding="utf-8", errors="replace", **NOWIN)
+        p = popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                  encoding="utf-8", errors="replace")
         for line in p.stdout:
             if line.startswith("out_time_us=") and on_progress:
                 try:

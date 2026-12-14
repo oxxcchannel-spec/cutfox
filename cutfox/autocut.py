@@ -2,7 +2,9 @@
 import hashlib
 import os
 
-from . import core as C, edit as E, moments as M, paths as P
+from concurrent.futures import ThreadPoolExecutor
+
+from . import core as C, edit as E, jobs as J, moments as M, paths as P
 
 
 def _local_wav(path, on_line):
@@ -64,20 +66,34 @@ def run(opts, on_line=C.log, on_progress=None):
     picks = sorted(sorted(mo, key=lambda m: -m["score"])[:count], key=lambda m: m["t"])
     on_line(f"Делаю {len(picks)} шортсов…")
     made, videos = [], []
+
+    def window(m):
+        a = max(0.0, m["t"] - length * 0.62)
+        b = a + length
+        if dur:
+            b = min(dur, b); a = max(0.0, min(a, b - length))
+        return a, b
+    # куски стрима качаются заранее, по 3 одновременно — пока один обрабатывается, следующие уже скачиваются
+    pool, futs = None, {}
+    if url:
+        pool = ThreadPoolExecutor(max_workers=3)
+        dl = J.in_job(lambda a, b: C.download_section(url, a, b, title, None, int(opts.get("height") or 1080)))
+        for k, m in enumerate(picks):
+            futs[k] = pool.submit(dl, *window(m))
     cam_done = not S["раскладка"].get("искать_камеру", True) or opts.get("camera") is False
     for k, m in enumerate(picks):
         base = 0.25 + 0.75 * k / len(picks)
         step = 0.75 / len(picks)
         sub = lambda p, b=base, s=step: prog(b + s * min(1.0, p))
         # пик — это обычно реакция; до неё нужна завязка
-        a = max(0.0, m["t"] - length * 0.62)
-        b = a + length
-        if dur:
-            b = min(dur, b); a = max(0.0, min(a, b - length))
+        a, b = window(m)
         name = f"{title[:40]} · {k + 1} ({int(m['t'] // 3600)}:{int(m['t'] % 3600 // 60):02d}:{int(m['t'] % 60):02d})"
         on_line(f"Шортс {k + 1}/{len(picks)}: {name}")
         if url:
-            path = C.download_section(url, a, b, title, None, int(opts.get("height") or 1080))
+            try:
+                path = futs[k].result()
+            except Exception as ex:
+                on_line(f"Кусок не скачался: {ex}"); continue
             if not path:
                 on_line("Кусок не скачался — пропускаю"); continue
             s_name = os.path.basename(path)
@@ -119,6 +135,8 @@ def run(opts, on_line=C.log, on_progress=None):
                 f.write(e.get("caption") or "")
             videos.append(P.virt(dst))
         sub(1.0)
+    if pool:
+        pool.shutdown(wait=False, cancel_futures=True)
     prog(1.0)
     on_line(f"Готово: {len(made)} шортсов" + (" собрано" if do_render else " — проверь и собери"))
     return {"edits": made, "videos": videos}

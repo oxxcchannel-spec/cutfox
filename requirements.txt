@@ -3,3 +3,4 @@ faster-whisper>=1.1
 numpy
 fonttools
 pillow
+hf_xet

@@ -16,9 +16,9 @@ def frames(path, dur, n=16):
     out = []
     for i in range(n):
         t = dur * (i + 0.5) / n
-        r = subprocess.run([C.FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1",
+        r = C.run([C.FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1",
                             "-vf", f"scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
-                           capture_output=True, **C.NOWIN)
+                  capture_output=True)
         if len(r.stdout) == W * H:
             out.append(np.frombuffer(r.stdout, dtype=np.uint8).reshape(H, W).astype(np.int16))
     return out

@@ -264,3 +264,16 @@ main { padding: 0 18px 24px; }
 .kind.on { border-color: var(--acc2); background: #2c1f45; color: #fff; }
 .kinds { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 #modalBody > .wiz { max-width: 640px; margin: 8vh auto; }
+
+/* выбор шрифта */
+.fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; max-height: 300px; overflow-y: auto; margin-top: 8px; padding-right: 4px; }
+#settings .fgrid { grid-template-columns: 1fr 1fr; max-height: 260px; }
+.fitem { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 8px 6px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; min-width: 0; content-visibility: auto; }
+.fitem b { font-size: 19px; font-weight: normal; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 2px 2px 0 #000; }
+.fitem small { font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fitem:hover { border-color: #6c4aa0; }
+.fitem.on { border-color: var(--acc2); background: #2c1f45; box-shadow: 0 0 0 1px var(--acc2) inset; }
+
+.job.off { opacity: .55; }
+.job .jx { padding: 2px 8px; min-width: 0; }
+.job .jx:hover { border-color: var(--bad, #ff5a6a); color: #fff; }

@@ -31,6 +31,10 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[InstallDelete]
+; старые файлы программы убираются, данные пользователя (%LOCALAPPDATA%\Cutfox) не трогаются
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "..\dist\Cutfox\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

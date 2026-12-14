@@ -1,10 +1,21 @@
 // ------------------------------------------------------------------ настройки
 let FONTS = [];
+const FACES = {};
 async function loadFonts(list) {
+	// шрифты регистрируются сразу, а файл грузится только когда шрифт реально нужен — запуск быстрее
 	FONTS = list || FONTS;
-	for (const f of FONTS) { try { const ff = new FontFace(f.family, `url(${fileUrl(f.file)})`); await ff.load(); document.fonts.add(ff); } catch (e) {} }
-	if (S) document.documentElement.style.setProperty("--subfont", `'${S.субтитры.шрифт}'`);
+	for (const f of FONTS) if (!FACES[f.family]) { try { const ff = new FontFace(f.family, `url(${fileUrl(f.file)})`, { display: "swap" }); FACES[f.family] = ff; document.fonts.add(ff); } catch (e) {} }
+	if (S) { document.documentElement.style.setProperty("--subfont", `'${S.субтитры.шрифт}'`); await ensureFont(S.субтитры.шрифт); }
 	dirty = true;
+}
+async function ensureFont(fam) { const ff = FACES[fam]; if (ff && ff.status !== "loaded") { try { await ff.load(); } catch (e) {} } dirty = true; }
+document.fonts && document.fonts.addEventListener("loadingdone", () => { dirty = true; });
+function fontGridHTML(cur) {
+	return FONTS.map(f => `<div class="fitem ${f.family === cur ? "on" : ""}" data-font="${esc(f.family)}" title="${esc(f.family)}"><b style="font-family:'${esc(f.family)}'">Привет! Hi</b><small data-notr>${esc(f.family)}</small></div>`).join("");
+}
+function bindFontGrid(box, pick) {
+	if (!box) return;
+	box.querySelectorAll(".fitem").forEach(e => e.onclick = () => { box.querySelectorAll(".fitem").forEach(x => x.classList.toggle("on", x === e)); pick(e.dataset.font); });
 }
 const GROUPS = [
 	["Общее", "общее", [["язык", "select", "Язык / Language", ["ru", "en"]], ["канал", "text", "Твой канал (Twitch / YouTube)"], ["папка", "folder", "Рабочая папка (видео, проекты)"],
@@ -52,7 +63,8 @@ function buildSettings(st) {
 			else if (type === "range") h += `<div class="f"><label>${label}<em id="${id}_v">${v}</em></label><input type="range" id="${id}" data-p="${path}" data-t="num" min="${a}" max="${b}" step="${step}" value="${v}"></div>`;
 			else if (type === "color") h += `<div class="f color"><input type="color" id="${id}" data-p="${path}" data-t="str" value="${v}"><span>${label}</span></div>`;
 			else if (type === "select") h += `<div class="f"><label>${label}</label><select id="${id}" data-p="${path}" data-t="str">${a.map(o => `<option value="${o}" ${o === v ? "selected" : ""}>${o === "ru" ? "Русский" : o === "en" ? "English" : (LAYNAME[o] || o)}</option>`).join("")}</select></div>`;
-			else if (type === "font") h += `<div class="f"><label>${label}</label><div class="row"><select id="${id}" data-p="${path}" data-t="str">${(FONTS.length ? FONTS : [{ family: v }]).map(f => `<option value="${esc(f.family)}" ${f.family === v ? "selected" : ""} style="font-family:'${esc(f.family)}'">${esc(f.family)}</option>`).join("")}</select><button class="btn sm" id="mcFontBtn" title="Сделать шрифт из установленного Minecraft">⛏ Minecraft</button></div></div>`;
+			else if (type === "font") h += `<div class="f"><label>${label}</label><div class="row"><select id="${id}" data-p="${path}" data-t="str">${(FONTS.length ? FONTS : [{ family: v }]).map(f => `<option value="${esc(f.family)}" ${f.family === v ? "selected" : ""}>${esc(f.family)}</option>`).join("")}</select><button class="btn sm" id="mcFontBtn" title="Сделать шрифт из установленного Minecraft">⛏ Minecraft</button></div>
+				<div class="fgrid" id="fontGrid" data-for="${id}">${fontGridHTML(v)}</div></div>`;
 			else if (type === "folder" || type === "image") h += `<div class="f"><label>${label}</label><div class="row"><input type="text" id="${id}" data-p="${path}" data-t="str" value="${esc(v)}" placeholder="${type === "folder" ? esc(st.paths ? st.paths.work : "") : ""}"><button class="btn sm" data-pick="${type}" data-for="${id}">…</button></div></div>`;
 			else h += `<div class="f"><label>${label}</label><input type="text" id="${id}" data-p="${path}" data-t="str" value="${esc(v)}"></div>`;
 		}
@@ -81,6 +93,7 @@ function buildSettings(st) {
 		if (b.dataset.pick === "image") { const r = await api("/api/asset/import", { path: v }); if (r.error) return toast(r.error); v = r.file; }
 		inp.value = v; inp.dispatchEvent(new Event("input"));
 	});
+	bindFontGrid($("#fontGrid"), fam => { const sel = document.getElementById($("#fontGrid").dataset.for); sel.value = fam; sel.dispatchEvent(new Event("change")); });
 	const mcb = $("#mcFontBtn"); if (mcb) mcb.onclick = async () => { const j = await api("/api/mcfont", {}); startJob(j); toast("Делаю шрифт из Minecraft…"); };
 	$("#obsBtn").onclick = async () => { const r = await api("/api/obs-script", {}); if (r.error) toast(r.error); else toast("Скрипт сохранён — добавь его в OBS: Сервис → Скрипты → ＋"); };
 	$("#dataBtn").onclick = () => api("/api/open", { folder: "data" });
@@ -94,7 +107,7 @@ function buildSettings(st) {
 			const t = el.dataset.t, v = t === "bool" ? el.checked : t === "num" ? +el.value : el.value;
 			setP(el.dataset.p, v); dirty = true;
 			if (el.dataset.p === "общее.язык") { saveSettings(); setTimeout(() => location.reload(), 500); return; }
-			if (el.dataset.p === "субтитры.шрифт") document.documentElement.style.setProperty("--subfont", `'${v}'`);
+			if (el.dataset.p === "субтитры.шрифт") { document.documentElement.style.setProperty("--subfont", `'${v}'`); ensureFont(v); $$("#fontGrid .fitem").forEach(x => x.classList.toggle("on", x.dataset.font === v)); }
 			const vv = document.getElementById(el.id + "_v"); if (vv) vv.textContent = v;
 			saveSettings();
 		});
