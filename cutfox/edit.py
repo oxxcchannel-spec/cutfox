@@ -454,6 +454,22 @@ def compose(e, S, c, T0, L, inp, total, BW, BH):
         f.append(f"[a{n}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=10:2,scale=1080:1920,eq=brightness=-{dark}[ab{n}]")
         f.append(f"[b{n}]{crop(av)},scale=-2:1500[af{n}]")
         f.append(f"[ab{n}][af{n}]overlay=(W-w)/2:H-h,crop=1080:1920[lv{n}]")
+    elif lay == "кружок":
+        D = int(Lo.get("кружок_размер", 430)) // 2 * 2; R = D / 2
+        ring = max(0, int(Lo.get("кружок_обводка", 8)))
+        cx, cy = circle_xy(Lo, D)
+        col = Lo.get("цвет_полоски", "#8A2BE2").lstrip("#")
+        f.append(pre + f",split[a{n}][b{n}]")
+        f.append(f"[a{n}]{crop(g)},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920," + zoom.replace("HH", "1920") + f"[cg{n}]")
+        f.append(f"[b{n}]{crop(av)},crop='min(iw,ih)':'min(iw,ih)',scale={D}:{D},format=rgba[cc{n}]")
+        # маска круга: считается один раз (1 кадр) и повторяется
+        f.append(f"color=c=black:s={D}x{D}:r=30:d=0.04,format=gray,geq=lum='255*clip({R - ring}-hypot(X-{R - 0.5},Y-{R - 0.5})+0.5,0,1)',"
+                 f"loop=loop=-1:size=1,trim=duration={L:.3f},setpts=N/30/TB[cm{n}]")
+        f.append(f"[cc{n}][cm{n}]alphamerge[cr{n}]")
+        f.append(f"color=c=0x{col}:s={D}x{D}:r=30:d=0.04,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+                 f"a='255*clip({R}-hypot(X-{R - 0.5},Y-{R - 0.5})+0.5,0,1)',loop=loop=-1:size=1,trim=duration={L:.3f},setpts=N/30/TB[ck{n}]")
+        f.append(f"[cg{n}][ck{n}]overlay={cx}:{cy}:shortest=1[cq{n}]")
+        f.append(f"[cq{n}][cr{n}]overlay={cx}:{cy}:shortest=1[lv{n}]")
     elif lay == "весь кадр":
         f.append(pre + f",split[a{n}][b{n}]")
         f.append(f"[a{n}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=10:2,scale=1080:1920,eq=brightness=-{dark}[ab{n}]")
@@ -470,6 +486,13 @@ def compose(e, S, c, T0, L, inp, total, BW, BH):
     f[-1] = f[-1].replace(f"[lv{n}]", f"[lvr{n}]")
     f.append(f"[lvr{n}]scale=1080:1920,setsar=1,fps=30,format=yuv420p[lv{n}]")
     return f
+
+
+def circle_xy(Lo, D):
+    where = Lo.get("кружок_где", "слева сверху"); m = 50
+    x = {"слева": m, "справа": 1080 - D - m}.get(where.split()[0], (1080 - D) // 2)
+    y = 170 if "сверху" in where else 1920 - D - 420
+    return x, y
 
 
 def audio_for(c, inp, L, has_audio):

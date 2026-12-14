@@ -239,6 +239,32 @@ def p_stream_cut(h, d):
     return J.new_job("кусок стрима", st["title"], fn)
 
 
+@route(POST, "/api/autocut")
+def p_autocut(h, d):
+    from . import autocut as AC
+    if d.get("token") and d["token"] in STREAMS:
+        d["url"] = STREAMS[d["token"]]["url"]
+    if not (d.get("url") or d.get("src")):
+        return {"error": "вставь ссылку на запись или выбери видео"}, 400
+    S = C.load_settings(); A = S.setdefault("автонарезка", {})
+    for k, kk in (("count", "сколько"), ("length", "длина"), ("render", "собирать"), ("chat", "чат"), ("loud", "громкость"), ("words", "слова"), ("clips", "клипы")):
+        if k in d:
+            A[kk] = d[k]
+    C.save_settings(S)
+    ref = d.get("url") or d.get("src")
+    return J.new_job("автонарезка", ref, lambda line, prog: AC.run(d, line, prog))
+
+
+@route(POST, "/api/camera/find")
+def p_camera_find(h, d):
+    from . import autocut as AC
+    src = d["src"]
+    def fn(line, prog):
+        r = AC.find_camera(src, C.load_settings(), line)
+        return {"found": bool(r), "rect": r and r["rect"], "settings": C.load_settings()}
+    return J.new_job("камера", src, fn)
+
+
 @route(POST, "/api/edit/new")
 def p_edit_new(h, d):
     src = d.get("src")
@@ -246,7 +272,14 @@ def p_edit_new(h, d):
         pr = C.load_project(src_path(src))
         if not pr or "rms" not in pr:
             def fn(line, prog):
-                E.src_project(src, C.load_settings(), line); E.thumbs(src)
+                S = C.load_settings()
+                E.src_project(src, S, line); E.thumbs(src)
+                if S["раскладка"].get("искать_камеру", True):
+                    try:
+                        from . import autocut as AC
+                        line("Ищу камеру на кадре…"); AC.find_camera(src, S, line)
+                    except Exception as ex:
+                        line(f"Камера: {ex}")
                 return E.new_edit(src)["id"]
             return J.new_job("новый монтаж", src, fn)
     e = E.new_edit(src, d.get("name"))

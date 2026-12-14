@@ -25,12 +25,13 @@ DEFAULTS = {
     "раскладка": {"игра": {"x": 0.236, "y": 0.0, "w": 0.528, "h": 1.0},
                   "аватар": {"x": 0.793, "y": 0.546, "w": 0.207, "h": 0.454},
                   "высота_игры": 1150, "высота_аватара": 730, "размытие_фона": 24, "затемнение_фона": 0.18,
-                  "полоска": True, "цвет_полоски": "#8A2BE2", "по_умолчанию": "разделить"},
+                  "полоска": True, "цвет_полоски": "#8A2BE2", "по_умолчанию": "разделить",
+                  "кружок_размер": 430, "кружок_где": "слева сверху", "кружок_обводка": 8, "искать_камеру": True},
     "распознавание": {"модель": "small", "точность": "быстро", "язык": "ru", "подсказка": ""},
     "тишина": {"вырезать": True, "режим": "авто", "порог_дб": -40, "пауза_длиннее_сек": 0.6, "запас_до_сек": 0.12, "запас_после_сек": 0.2},
     "зумы": {"включить": True, "сила": 0.18, "плавный_наезд": 0.06, "чувствительность": 1.6,
              "не_чаще_раз_в_сек": 3.0, "тряска_макс": 2, "сила_тряски": 14},
-    "субтитры": {"включить": True, "шрифт": "Montserrat ExtraBold", "размер": 92, "цвет": "#FFFFFF", "цвет_слова": "#FFD43B", "обводка": 6,
+    "субтитры": {"включить": True, "стиль": "классика", "шрифт": "Montserrat ExtraBold", "размер": 92, "цвет": "#FFFFFF", "цвет_слова": "#FFD43B", "обводка": 6,
                  "капсом": True, "убрать_знаки": True, "слов_в_строке": 3, "букв_в_строке": 16,
                  "сдвиг_от_шва": 0, "анимация": True},
     "звук": {"выровнять_громкость": True, "музыка_тише_под_голос": True},
@@ -40,6 +41,7 @@ DEFAULTS = {
                    "размер_значка": 64, "размер_ника": 44, "прозрачность": 0.85, "прогресс": True, "прогресс_где": "снизу",
                    "цвет_прогресса": "#8A2BE2", "высота_прогресса": 10},
     "ключи": {"giphy": "", "tenor": "", "twitch_client_id": "", "twitch_secret": ""},
+    "автонарезка": {"сколько": 6, "длина": 35, "собирать": False, "чат": True, "громкость": True, "слова": False, "клипы": False},
     "моменты": {"слова": "ахах, хаха, ого, вау, капец, блин, жесть, нифига, ору"},
     "вставки": {"громкость_звука": 1.0, "громкость_музыки": 0.12, "длина_картинки": 1.8, "размер_картинки": 600},
 }
@@ -535,7 +537,7 @@ def build_ass(words, spans, path, S, extra_events=None):
             continue
         t = clean_word(w["w"], S)
         if t:
-            ws.append({"t": t, "raw": w["w"], "s": remap(w["s"], spans), "e": remap(w["e"], spans), "br": w.get("br")})
+            ws.append({"t": t, "raw": w["w"], "s": remap(w["s"], spans), "e": remap(w["e"], spans), "br": w.get("br"), "l": w.get("l", 0)})
     size = int(T["размер"]); white = ass_color(T["цвет"]); hl = ass_color(T["цвет_слова"])
     head = f"""[Script Info]
 ScriptType: v4.00+
@@ -553,19 +555,44 @@ Style: Box,{T.get('шрифт') or 'Montserrat ExtraBold'},{size},{white},{white
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = []
-    if T["включить"]:
+    style = T.get("стиль") or "классика"
+    if T["включить"] and style == "по слову":
+        big = int(size * 1.45); sens = float(S["зумы"]["чувствительность"])
+        for i, w in enumerate(ws):
+            a = w["s"]; nxt = ws[i + 1]["s"] if i + 1 < len(ws) else w["e"] + 0.5
+            b = min(max(w["e"] + 0.25, a + 0.18), nxt)
+            if b - a < 0.03:
+                continue
+            col = hl if (w.get("l", 0) > sens or w["raw"].endswith("!") or len(w["t"]) >= 7) else white
+            pop = r"\fscx60\fscy60\t(0,80,\fscx112\fscy112)\t(80,140,\fscx100\fscy100)" if T["анимация"] else ""
+            lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Sub,,0,0,0,,{{\\pos(540,{y})\\fs{big}\\c{col}&{pop}}}{w['t']}")
+    elif T["включить"]:
         cs = chunks(ws, S)
         for ci, c in enumerate(cs):
             start = c[0]["s"]
             nxt = cs[ci + 1][0]["s"] if ci + 1 < len(cs) else c[-1]["e"] + 0.6
             end = min(c[-1]["e"] + 0.5, nxt)
+            pop0 = r"{\fscx70\fscy70\t(0,90,\fscx108\fscy108)\t(90,160,\fscx100\fscy100)}" if T["анимация"] else ""
+            if style == "караоке":
+                # заливка слова по мере произношения: \kf (сначала белое, потом цвет слова)
+                parts, t = [], start
+                for wi, w in enumerate(c):
+                    gap = w["s"] - t
+                    if gap > 0.01:
+                        parts.append(f"{{\\k{int(round(gap * 100))}}}")
+                    wend = c[wi + 1]["s"] if wi + 1 < len(c) else max(w["e"], w["s"] + 0.1)
+                    d = max(0.05, wend - w["s"])
+                    parts.append(f"{{\\kf{int(round(d * 100))}}}{w['t']}" + (" " if wi + 1 < len(c) else ""))
+                    t = w["s"] + d
+                lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{{\\pos(540,{y})\\1c{hl}&\\2c{white}&}}{pop0}{''.join(parts)}")
+                continue
             for wi, w in enumerate(c):
                 a = start if wi == 0 else w["s"]
                 b = c[wi + 1]["s"] if wi + 1 < len(c) else end
                 if b - a < 0.02:
                     continue
                 txt = " ".join((r"{\c" + hl + "&}" + x["t"] + r"{\c" + white + "&}") if j == wi else x["t"] for j, x in enumerate(c))
-                pop = r"{\fscx70\fscy70\t(0,90,\fscx108\fscy108)\t(90,160,\fscx100\fscy100)}" if wi == 0 and T["анимация"] else ""
+                pop = pop0 if wi == 0 else ""
                 lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Sub,,0,0,0,,{{\\pos(540,{y})}}{pop}{txt}")
     for (a, b, st, txt) in extra_events or []:
         lines.append(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},{st},,0,0,0,,{txt}")

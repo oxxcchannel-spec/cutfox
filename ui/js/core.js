@@ -58,12 +58,15 @@ function viewMedia(box) {
 	box.innerHTML = `<div class="row"><input id="link" type="text" placeholder="Ссылка на клип или запись стрима"><button class="btn main" id="addLink">＋</button></div>
 		<div class="row" style="margin-top:6px"><button class="btn" style="flex:1" id="openStream">🎥 Клип из записи стрима</button><button class="btn" id="openOut" title="Папка «готово»">📂</button></div>
 		<button class="btn" style="width:100%;margin-top:6px" id="pickFiles">📂 Открыть видео с компьютера</button>
+		<button class="btn main" style="width:100%;margin-top:6px" id="openAC">⚡ Автонарезка: стрим → шортсы</button>
 		<div class="hint" style="margin-top:6px">Или перетащи видео в окно. <b>＋</b> на карточке — добавить в монтаж (в конец).</div>
 		<div class="mgrid">${SOURCES.map(c => {
 			const th = c.thumb ? `background-image:url('${fileUrl(c.thumb)}');background-size:${c.cols * 100}% auto;background-position:0 0` : "";
 			return `<div class="mcard" data-s="${esc(c.name)}"><div class="mt" style="${th}" title="Добавить в монтаж"><button class="add" data-add>＋</button>${c.dur ? `<span class="d">${tc(c.dur)}</span>` : ""}</div>
-			<div data-notr class="mn">${esc(c.name.replace(/\.[^.]+$/, ""))}</div><div class="mb2"><button class="btn" data-new>Новый монтаж</button></div></div>`; }).join("") || `<div class="hint">Пока пусто.</div>`}</div>`;
+			<div data-notr class="mn">${esc(c.name.replace(/\.[^.]+$/, ""))}</div><div class="mb2"><button class="btn" data-new>Новый монтаж</button>${c.dur > 90 ? `<button class="btn" data-ac title="Автонарезка этого видео">⚡</button>` : ""}</div></div>`; }).join("") || `<div class="hint">Пока пусто.</div>`}</div>`;
 	bindAdd();
+	$("#openAC").onclick = () => openAutocut({});
+	$$("#libBody [data-ac]").forEach(b => b.onclick = e => { e.stopPropagation(); openAutocut({ src: b.closest(".mcard").dataset.s }); });
 	$("#openOut").onclick = () => api("/api/open", { folder: "exports" });
 	$("#pickFiles").onclick = async () => {
 		if (!window.pywebview) return toast("Перетащи файлы в окно");
@@ -114,13 +117,13 @@ function applyTrans(ty, all) {
 function viewFxLib(box) {
 	box.innerHTML = `<div class="hint" style="margin-top:0">Применяется к выделенным кускам (если ничего не выделено — к куску под курсором). Shift+клик — ко всем.</div>
 		<div class="lsec">Фильтр</div><div class="pgrid">${FILTERS.map(f => `<div class="pbtn" data-f="filter" data-v="${f}"><b style="filter:${CSSF[f] === "none" ? "" : CSSF[f]}">🟪</b>${f}</div>`).join("")}</div>
-		<div class="lsec">Раскладка куска</div><div class="pgrid">${LAYOUTS.map(f => `<div class="pbtn" data-f="layout" data-v="${f}"><b>${{ "разделить": "⬒", "игра": "▮", "аватар": "☺", "весь кадр": "▭" }[f]}</b>${f}</div>`).join("")}</div>
+		<div class="lsec">Раскладка куска</div><div class="pgrid">${LAYOUTS.map(f => `<div class="pbtn" data-f="layout" data-v="${f}"><b>${{ "разделить": "⬒", "кружок": "◉", "игра": "▮", "аватар": "☺", "весь кадр": "▭" }[f]}</b>${LAYNAME[f]}</div>`).join("")}</div>
 		<div class="lsec">Голос</div><div class="pgrid">${VOICES.map(f => `<div class="pbtn" data-f="voice" data-v="${f}"><b>🎙</b>${f}</div>`).join("")}</div>
 		<div class="hint">Эффекты голоса слышно в собранном видео.</div>`;
 	$$("#libBody .pbtn").forEach(b => b.onclick = e => {
 		if (!ED) return toast("Сначала открой монтаж");
 		const list = e.shiftKey ? ED.clips : selClips(); if (!list.length) return;
-		pushHist(); list.forEach(c => c[b.dataset.f] = b.dataset.v); afterChange(); toast(`${b.dataset.v} → ${list.length} кусков`);
+		pushHist(); list.forEach(c => c[b.dataset.f] = b.dataset.v); afterChange(); toast(`${LAYNAME[b.dataset.v] || b.dataset.v} → ${list.length} кусков`);
 	});
 }
 
@@ -146,12 +149,22 @@ function renderJobs() {
 const pendingAdd = {};
 async function onJobDone(j) {
 	if (j.kind === "ссылка") { toast("Клип скачан"); await refresh(true); return; }
-	if (j.kind === "новый монтаж") { await refresh(true); openEdit(j.result); return; }
+	if (j.kind === "новый монтаж") { const st = await api("/api/state"); S.раскладка = st.settings.раскладка; await refresh(true); openEdit(j.result); return; }
 	if (j.kind === "подготовка") { await refresh(true); if (pendingAdd[j.clip]) { delete pendingAdd[j.clip]; addSourceToEdit(j.clip); } return; }
 	if (j.kind === "кусок стрима") {
 		toast("Клип вырезан из стрима — он в исходниках"); await refresh(true);
 		if (j.result) { if (ED && mode === "stream" && $("#toEdit") && $("#toEdit").checked) { pendingAdd[j.result] = 1; startJob(await api("/api/source/prepare", { src: j.result })); } }
 		return;
+	}
+	if (j.kind === "автонарезка") {
+		const st = await api("/api/state"); S.раскладка = st.settings.раскладка; await refresh(true); const r = j.result || {}; AC_RES = r;
+		toast(`Автонарезка готова: ${(r.edits || []).length} шортсов`);
+		if (mode === "autocut") drawAcRes(); else if ((r.edits || []).length) openEdit(r.edits[0]);
+		return;
+	}
+	if (j.kind === "камера") {
+		const r = j.result || {}; if (r.settings) { S.раскладка = r.settings.раскладка; }
+		toast(r.found ? "Камера найдена — рамка выставлена" : "Камеру не нашёл — выставь рамку руками"); if (mode === "layout") placeRects(); dirty = true; return;
 	}
 	if (j.kind === "моменты") { if (ST && ST.moJob === j.id) { ST.moments = j.result || []; if (ST.drawMo) ST.drawMo(); toast(`Найдено моментов: ${ST.moments.length}`); } return; }
 	if (j.kind === "вставка") { const p = pendingIns[j.id]; delete pendingIns[j.id]; if (j.result && ED) { addInsert(j.result, p ? p.at : undefined); if (p) { p.btn.disabled = false; p.btn.textContent = "＋ Ещё раз"; } } return; }
@@ -218,7 +231,7 @@ function chunksTW() {
 	const T = S.субтитры, ws = [];
 	for (const w of TW) {
 		let x = (w.w || "").trim(); if (T.убрать_знаки) x = x.replace(/[.,;:«»"]+/g, ""); if (T.капсом) x = x.toUpperCase();
-		if (x) ws.push({ t: x, raw: w.w, s: w.s, e: w.e, br: w.br, src: w.src, so: w.so });
+		if (x) ws.push({ t: x, raw: w.w, s: w.s, e: w.e, br: w.br, src: w.src, so: w.so, l: w.l || 0 });
 	}
 	const cs = []; let c = [];
 	for (const w of ws) {
@@ -304,7 +317,7 @@ function shakeAt(t) {
 }
 let CH = [];
 function subAt(t) {
-	for (const ch of CH) if (t >= ch.s && t < ch.e) { let hl = 0; ch.words.forEach((w, j) => { if (t >= w.s) hl = j; }); return { words: ch.words.map(w => w.t), hl, age: t - ch.s }; }
+	for (const ch of CH) if (t >= ch.s && t < ch.e) { let hl = 0; ch.words.forEach((w, j) => { if (t >= w.s) hl = j; }); return { words: ch.words.map(w => w.t), ws: ch.words, hl, age: t - ch.s, t }; }
 	if (!TW.length && mode === "layout") return { words: ["ПРИМЕР", "СУБТИТРОВ"], hl: 1 };
 	return null;
 }
@@ -330,6 +343,13 @@ function drawPhone(cv, vid, t, clip) {
 		ctx.save(); ctx.beginPath(); ctx.rect(dx, dy, dw, dh); ctx.clip(); ctx.filter = flt; ctx.drawImage(vid, r.x * vw + (rw - cw) / 2, r.y * vh + (rh - ch) / 2, cw, ch, dx - sx, dy - sy, dw, dh); ctx.restore(); };
 	if (lay === "игра") cover(g, 0, 0, W, H);
 	else if (lay === "аватар") { blurBg(0, H); const aw = a.w * vw, ah = a.h * vh, h2 = 1500, w2 = aw / ah * h2; ctx.save(); ctx.filter = flt; ctx.drawImage(vid, a.x * vw, a.y * vh, aw, ah, (W - w2) / 2, H - h2, w2, h2); ctx.restore(); }
+	else if (lay === "кружок") {
+		cover(g, 0, 0, W, H);
+		const D = +L.кружок_размер, [cx, cy] = circleXY(L, D), aw = a.w * vw, ah = a.h * vh, m = Math.min(aw, ah);
+		ctx.save(); ctx.beginPath(); ctx.arc(cx + D / 2, cy + D / 2, D / 2, 0, 7); ctx.fillStyle = L.цвет_полоски; ctx.fill();
+		ctx.beginPath(); ctx.arc(cx + D / 2, cy + D / 2, D / 2 - (+L.кружок_обводка || 0), 0, 7); ctx.clip(); ctx.filter = flt;
+		ctx.drawImage(vid, a.x * vw + (aw - m) / 2, a.y * vh + (ah - m) / 2, m, m, cx, cy, D, D); ctx.restore();
+	}
 	else if (lay === "весь кадр") { blurBg(0, H); cover({ x: 0, y: 0, w: 1, h: 1 }, 0, (H - W * vh / vw) / 2, W, W * vh / vw); }
 	else {
 		blurBg(TOP, BOT);
@@ -352,20 +372,37 @@ function drawPhone(cv, vid, t, clip) {
 	}
 	const T = S.субтитры, sub = T.включить ? subAt(t) : null;
 	if (sub) {
-		const px = T.размер * 0.8, y = TOP + (+T.сдвиг_от_шва);
-		let k = 1; if (T.анимация && sub.age != null && sub.age < 0.16) k = sub.age < 0.09 ? 0.7 + 0.38 * sub.age / 0.09 : 1.08 - 0.08 * (sub.age - 0.09) / 0.07;
+		const style = T.стиль || "классика", one = style === "по слову" && sub.ws;
+		const parts = one ? [sub.words[sub.hl]] : sub.words;
+		const age = one ? (sub.t - sub.ws[sub.hl].s) : sub.age;
+		const px = T.размер * 0.8 * (one ? 1.45 : 1), y = TOP + (+T.сдвиг_от_шва);
+		let k = 1;
+		if (T.анимация && age != null && age < 0.16) k = one ? (age < 0.08 ? 0.6 + 0.52 * age / 0.08 : 1.12 - 0.12 * Math.min(1, (age - 0.08) / 0.06)) : (age < 0.09 ? 0.7 + 0.38 * age / 0.09 : 1.08 - 0.08 * (age - 0.09) / 0.07);
 		ctx.save(); ctx.translate(W / 2, y); ctx.scale(k, k);
 		ctx.font = `${px}px '${T.шрифт || "Montserrat ExtraBold"}'`; ctx.textBaseline = "middle";
-		const parts = sub.words, sp = ctx.measureText(" ").width, widths = parts.map(p => ctx.measureText(p).width);
+		const sp = ctx.measureText(" ").width, widths = parts.map(p => ctx.measureText(p).width);
 		let x = -(widths.reduce((a, b) => a + b, 0) + sp * (parts.length - 1)) / 2;
 		const sh = Math.max(4, Math.floor(T.размер / 9));
 		parts.forEach((p, i) => {
 			ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillText(p, x + sh, sh);
 			if (T.обводка > 0) { ctx.lineWidth = T.обводка * 2; ctx.strokeStyle = "#000"; ctx.strokeText(p, x, 0); }
-			ctx.fillStyle = i === sub.hl ? T.цвет_слова : T.цвет; ctx.fillText(p, x, 0); x += widths[i] + sp;
+			if (one) { const w = sub.ws[sub.hl]; ctx.fillStyle = (w.l > S.зумы.чувствительность || /!$/.test(w.raw) || w.t.length >= 7) ? T.цвет_слова : T.цвет; ctx.fillText(p, x, 0); }
+			else if (style === "караоке" && sub.ws) {
+				const w = sub.ws[i], nx = sub.ws[i + 1], end = nx ? nx.s : Math.max(w.e, w.s + 0.1);
+				const pr = i < sub.hl ? 1 : i > sub.hl ? 0 : Math.max(0, Math.min(1, (sub.t - w.s) / Math.max(0.05, end - w.s)));
+				ctx.fillStyle = T.цвет; ctx.fillText(p, x, 0);
+				if (pr > 0) { ctx.save(); ctx.beginPath(); ctx.rect(x - 2, -px, widths[i] * pr + 2, px * 2); ctx.clip(); ctx.fillStyle = T.цвет_слова; ctx.fillText(p, x, 0); ctx.restore(); }
+			}
+			else { ctx.fillStyle = i === sub.hl ? T.цвет_слова : T.цвет; ctx.fillText(p, x, 0); }
+			x += widths[i] + sp;
 		});
 		ctx.restore();
 	}
+}
+function circleXY(L, D) {
+	const w = L.кружок_где || "слева сверху", m = 50;
+	const x = w.startsWith("слева") ? m : w.startsWith("справа") ? 1080 - D - m : (1080 - D) / 2;
+	return [x, w.includes("сверху") ? 170 : 1920 - D - 420];
 }
 let textBoxes = [];
 function drawTexts(ctx, t) {
@@ -455,7 +492,7 @@ function playInsertSounds(t, playing) {
 // ================================================================== главный экран
 function renderMain() {
 	const md = $("#modal");
-	if (mode === "stream" || mode === "layout") { md.classList.add("on"); return mode === "stream" ? viewStream($("#modalBody")) : viewLayout($("#modalBody")); }
+	if (mode === "stream" || mode === "layout" || mode === "autocut") { md.classList.add("on"); return mode === "stream" ? viewStream($("#modalBody")) : mode === "autocut" ? viewAutocut($("#modalBody")) : viewLayout($("#modalBody")); }
 	md.classList.remove("on"); $("#modalBody").innerHTML = "";
 	renderHeader();
 	const has = mode === "edit" && ED;
@@ -802,8 +839,8 @@ function addMark() { ED.marks = (ED.marks || []).concat(Math.floor(P.t * 100) / 
 function jumpMark(dir) { const m = (ED.marks || []).concat(starts()).sort((a, b) => a - b); const t = dir > 0 ? m.find(x => x > P.t + 0.02) : [...m].reverse().find(x => x < P.t - 0.02); if (t != null) { pause(); seek(t); } }
 
 // ================================================================== панель свойств
-const LAYOUTS = ["разделить", "игра", "аватар", "весь кадр"], FILTERS = ["нет", "ярче", "драма", "ч/б", "тёплый", "холодный", "VHS"], VOICES = ["нет", "эхо", "бурундук", "низкий", "радио", "рация"], TRANS = ["нет", "вспышка", "затемнение", "зум", "глитч", "свайп"];
-const opts = (list, v) => list.map(o => `<option value="${o}" ${o === (v ?? list[0]) ? "selected" : ""}>${o}</option>`).join("");
+const LAYOUTS = ["разделить", "кружок", "игра", "аватар", "весь кадр"], LAYNAME = { "аватар": "камера крупно", "разделить": "игра + камера", "кружок": "кружок", "игра": "только игра", "весь кадр": "весь кадр" }, FILTERS = ["нет", "ярче", "драма", "ч/б", "тёплый", "холодный", "VHS"], VOICES = ["нет", "эхо", "бурундук", "низкий", "радио", "рация"], TRANS = ["нет", "вспышка", "затемнение", "зум", "глитч", "свайп"];
+const opts = (list, v) => list.map(o => `<option value="${o}" ${o === (v ?? list[0]) ? "selected" : ""}>${LAYNAME[o] && list === LAYOUTS ? LAYNAME[o] : o}</option>`).join("");
 function renderPanel() {
 	const box = $("#panel"); if (!box || !ED) return;
 	if (panel === "export") return viewExport(box);
@@ -1078,17 +1115,61 @@ function viewExport(box) {
 	renderJobs();
 }
 
+// ================================================================== автонарезка
+let AC_PRE = {}, AC_RES = null;
+function openAutocut(pre) { pause(); stopLoop && stopLoop(); AC_PRE = pre || {}; AC_RES = null; mode = "autocut"; renderMain(); }
+function viewAutocut(m) {
+	const A = S.автонарезка || {}, sw = (id, label, on) => `<label class="sw" style="margin:0;gap:6px"><span>${label}</span><input type="checkbox" id="${id}" ${on ? "checked" : ""}></label>`;
+	m.innerHTML = `<div class="wiz" style="max-width:720px">
+		<div class="row" style="margin-bottom:10px"><div class="logo mc" style="padding:0;font-size:18px;flex:1">⚡ АВТОНАРЕЗКА</div><button class="btn" id="acBack">← назад</button></div>
+		<div class="hint" style="margin-top:0">Cutfox сам найдёт лучшие моменты в записи стрима или длинном видео и сделает из каждого шортс: вырежет паузы, сделает субтитры и зумы.</div>
+		<div class="card">
+			<div class="f"><label>Ссылка на запись стрима или видео</label><input id="acUrl" type="text" placeholder="twitch.tv/videos/… или youtube.com/watch?v=…" value="${esc(AC_PRE.url || "")}"></div>
+			<div class="f"><label>…или видео из «Медиа»</label><select id="acSrc"><option value="">—</option>${SOURCES.map(c => `<option value="${esc(c.name)}" ${c.name === AC_PRE.src ? "selected" : ""}>${esc(c.name.replace(/\.[^.]+$/, ""))} · ${tc(c.dur || 0)}</option>`).join("")}</select></div>
+			<div class="f"><label>Сколько шортсов<em id="acNv">${A.сколько || 6}</em></label><input type="range" id="acN" min="1" max="15" step="1" value="${A.сколько || 6}"></div>
+			<div class="f"><label>Длина шортса, с<em id="acLv">${A.длина || 35}</em></label><input type="range" id="acL" min="15" max="90" step="5" value="${A.длина || 35}"></div>
+			<div class="lsec">Как искать моменты</div>
+			<div class="row" style="flex-wrap:wrap;gap:14px">${sw("acChat", "💬 по чату", A.чат !== false)}${sw("acLoud", "🔊 по громкости", A.громкость !== false)}${sw("acWords", "🗣 по словам (долго)", A.слова)}${sw("acClips", "🎬 по клипам", A.клипы)}</div>
+			<div class="lsec">Что получить</div>
+			<label class="sw"><span>Сразу собрать видео (иначе — только монтажи, проверишь и соберёшь сам)</span><input type="checkbox" id="acRender" ${A.собирать ? "checked" : ""}></label>
+			<button class="btn main" id="acGo" style="width:100%;margin-top:10px">⚡ Нарезать</button>
+			<div class="hint">Чат и клипы работают только для записей Twitch. Скачиваются только нужные куски, не весь стрим.</div>
+		</div><div id="acRes" style="margin-top:12px"></div></div>`;
+	$("#acBack").onclick = () => { mode = ED ? "edit" : "empty"; renderMain(); };
+	$("#acN").oninput = e => $("#acNv").textContent = e.target.value; $("#acL").oninput = e => $("#acLv").textContent = e.target.value;
+	$("#acUrl").oninput = () => { if ($("#acUrl").value.trim()) $("#acSrc").value = ""; };
+	$("#acSrc").onchange = () => { if ($("#acSrc").value) $("#acUrl").value = ""; };
+	m.querySelectorAll("input[type=text]").forEach(i => i.onkeydown = e => e.stopPropagation());
+	$("#acGo").onclick = async () => {
+		const url = $("#acUrl").value.trim(), src = $("#acSrc").value;
+		if (!url && !src) return toast("Вставь ссылку или выбери видео");
+		const body = { url, src, count: +$("#acN").value, length: +$("#acL").value, chat: $("#acChat").checked, loud: $("#acLoud").checked, words: $("#acWords").checked, clips: $("#acClips").checked, render: $("#acRender").checked };
+		S.автонарезка = { сколько: body.count, длина: body.length, собирать: body.render, чат: body.chat, громкость: body.loud, слова: body.words, клипы: body.clips };
+		const j = await api("/api/autocut", body); if (j.error) return toast(j.error);
+		startJob(j); $("#acRes").innerHTML = `<div class="hint">Нарезаю… Прогресс — в «задачах» вверху. Можно закрыть это окно и работать дальше.</div>`;
+	};
+	if (AC_RES) drawAcRes();
+}
+function drawAcRes() {
+	const box = $("#acRes"); if (!box || !AC_RES) return;
+	const ids = AC_RES.edits || [], byId = Object.fromEntries(EDITS.map(e => [e.id, e]));
+	box.innerHTML = `<div class="card"><div class="title">Готово: ${ids.length} шортсов</div>${ids.map(id => { const e = byId[id] || { name: id }; return `<div class="mo"><span data-notr>${esc(e.name)}</span><b>${tc(e.dur || 0)}</b><button class="btn sm" data-open="${id}">Открыть</button></div>`; }).join("")}
+		${(AC_RES.videos || []).length ? `<button class="btn main" id="acOut" style="margin-top:8px">📂 Открыть папку с видео</button>` : ""}</div>`;
+	box.querySelectorAll("[data-open]").forEach(b => b.onclick = () => openEdit(b.dataset.open));
+	const o = $("#acOut"); if (o) o.onclick = () => api("/api/open", { folder: "exports" });
+}
+
 // ================================================================== раскладка
 function viewLayout(m) {
 	const src = ED && ED.clips.length ? ED.clips[0].src : (SOURCES[0] || {}).name;
 	if (!src) { mode = ED ? "edit" : "empty"; return renderMain(); }
 	const file = ED && SRC[src] ? SRC[src].file : (SOURCES.find(s => s.name === src) || {}).src;
 	m.innerHTML = `<div class="layoutv"><div>
-		<div class="row" style="margin-bottom:8px"><button class="btn main" id="lDone">✓ Готово</button><div class="title" style="margin:0 0 0 8px">Двигай рамки: <b style="color:var(--acc2)">игра</b> сверху, <b style="color:var(--gold)">аватар</b> снизу. Уголок — размер.</div></div>
+		<div class="row" style="margin-bottom:8px"><button class="btn main" id="lDone">✓ Готово</button><div class="title" style="margin:0 0 0 8px">Двигай рамки: <b style="color:var(--acc2)">игра</b> и <b style="color:var(--gold)">камера</b>. Уголок — размер.</div></div>
 		<div class="srcwrap" id="sw"><video id="lsrc" src="${fileUrl(file)}" preload="auto" playsinline muted></video>
-			<div class="rect g" id="rg"><span>ИГРА</span><div class="h"></div></div><div class="rect a" id="ra"><span>АВАТАР</span><div class="h"></div></div></div>
+			<div class="rect g" id="rg"><span>ИГРА</span><div class="h"></div></div><div class="rect a" id="ra"><span>КАМЕРА</span><div class="h"></div></div></div>
 		<div class="ctrl"><button class="btn" id="lpp">▶</button><input type="range" id="lseek" min="0" max="1000" value="0"></div>
-		<button class="btn" id="resetL" style="margin-top:8px">Вернуть рамки по умолчанию</button>
+		<div class="row" style="margin-top:8px"><button class="btn main" id="findCam">🎯 Найти камеру автоматически</button><button class="btn" id="resetL">Вернуть рамки по умолчанию</button></div>
 	</div><div class="phone" style="width:300px"><canvas id="lph" width="540" height="960" style="width:100%"></canvas></div></div>`;
 	const v = $("#lsrc");
 	v.addEventListener("loadeddata", () => { v.currentTime = Math.min(1, v.duration / 3); placeRects(); });
@@ -1098,6 +1179,7 @@ function viewLayout(m) {
 	$("#lseek").oninput = e => v.currentTime = e.target.value / 1000 * (v.duration || 0);
 	$("#resetL").onclick = () => { S.раскладка.игра = { ...DEF.раскладка.игра }; S.раскладка.аватар = { ...DEF.раскладка.аватар }; placeRects(); saveSettings(); };
 	dragRect($("#rg"), "игра"); dragRect($("#ra"), "аватар");
+	$("#findCam").onclick = async () => { startJob(await api("/api/camera/find", { src })); toast("Ищу камеру на кадре…"); };
 	const loop = () => { if (mode !== "layout") return; drawPhone($("#lph"), v, 0); if (v.duration) $("#lseek").value = v.currentTime / v.duration * 1000; requestAnimationFrame(loop); };
 	loop();
 }

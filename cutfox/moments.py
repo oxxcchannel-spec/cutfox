@@ -107,19 +107,22 @@ def vod_audio(url, vid, on_line):
 
 
 def loud_signal(wav, dur):
+    import numpy as np
     b = bins_of(dur)
     with wave.open(wav) as w:
-        sr = w.getframerate(); step = int(sr * 0.5); i = 0
+        sr = w.getframerate(); step = int(sr * 0.5)
         while True:
-            fr = w.readframes(step)
+            fr = w.readframes(step * 240)  # по 2 минуты
             if not fr:
                 break
-            a = array.array("h", fr)
-            rms = math.sqrt(sum(x * x for x in a[::4]) / max(1, len(a[::4]))) / 32768.0
-            k = int(i * 0.5 / BIN)
-            if k < len(b):
-                b[k] = max(b[k], rms)
-            i += 1
+            a = np.frombuffer(fr, dtype=np.int16)[::4].astype(np.float32) / 32768.0
+            k0 = (w.tell() - len(fr) // 2) / sr
+            q = step // 4
+            for j in range(0, len(a), q):
+                seg = a[j:j + q]
+                k = int((k0 + j * 4 / sr) / BIN)
+                if k < len(b) and len(seg):
+                    b[k] = max(b[k], float(np.sqrt((seg * seg).mean())))
     # громкость относительно соседних минут: важны всплески, а не общий уровень
     out = []
     for i in range(len(b)):
@@ -148,12 +151,12 @@ def words_signal(wav, dur, keywords, S, on_line, on_progress):
 
 
 # ---------------------------------------------------------------- всё вместе
-def find(url, info, opts, S, on_line=C.log, on_progress=None):
+def find(url, info, opts, S, on_line=C.log, on_progress=None, wav=None):
     dur = float(info.get("duration") or 0)
     vid = str(info.get("id") or "vod")
     vod_ts = float(info.get("timestamp") or 0)
     if dur <= 0 and (opts.get("loud") or opts.get("words")):
-        with wave.open(vod_audio(url, vid, on_line)) as w:
+        with wave.open(wav or vod_audio(url, vid, on_line)) as w:
             dur = w.getnframes() / w.getframerate()
     if dur <= 0:
         raise RuntimeError("не знаю длину записи")
@@ -161,7 +164,7 @@ def find(url, info, opts, S, on_line=C.log, on_progress=None):
     total = [0.0] * n
     why = [[] for _ in range(n)]
     weight = {"chat": 1.3, "loud": 1.0, "words": 1.0}
-    if opts.get("chat"):
+    if opts.get("chat") and url:
         if not vod_ts:
             on_line("Чат: неизвестно время начала записи")
         else:
@@ -173,8 +176,7 @@ def find(url, info, opts, S, on_line=C.log, on_progress=None):
                         total[i] += v * weight["chat"]; why[i].append("💬 чат оживился" + (": «" + samples.get(i, [""])[0] + "»" if samples.get(i) else ""))
             else:
                 on_line("Чат: за время этой записи сообщений не записано (запись чата работает со следующих стримов)")
-    wav = None
-    if opts.get("loud") or opts.get("words"):
+    if (opts.get("loud") or opts.get("words")) and not wav:
         wav = vod_audio(url, vid, on_line)
     if opts.get("loud"):
         sig = normalize(smooth(loud_signal(wav, dur), 0))
@@ -188,7 +190,7 @@ def find(url, info, opts, S, on_line=C.log, on_progress=None):
             if v > 0.2:
                 total[i] += v * weight["words"]; why[i].append("🗣 " + ", ".join(hits.get(i, [])[:3]))
     clips = []
-    if opts.get("clips"):
+    if opts.get("clips") and url:
         try:
             clips = helix_clips(vid, opts.get("channel") or "finioxx", S.get("ключи", {}), on_line)
         except Exception as e:
@@ -203,7 +205,7 @@ def find(url, info, opts, S, on_line=C.log, on_progress=None):
     for i in order:
         if total[i] <= 0 or len(picked) >= int(opts.get("max") or 20):
             break
-        if any(abs(i - j) * BIN < 30 for j in picked):
+        if any(abs(i - j) * BIN < float(opts.get("gap") or 30) for j in picked):
             continue
         picked.append(i)
     out = [{"t": round(i * BIN, 1), "score": round(total[i], 2), "why": list(dict.fromkeys(why[i]))[:4]} for i in picked]

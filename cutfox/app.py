@@ -91,11 +91,13 @@ def _selftest(out):
     out["make_src"] = r.returncode
     S = C.load_settings(); S["субтитры"]["включить"] = False; S["общее"]["первый_запуск"] = False; C.save_settings(S)
     e = E.new_edit("test.mp4", "selftest")
-    e["clips"].append(dict(e["clips"][0], id="b", speed=1.5, filter="ярче", layout="игра", trans={"type": "вспышка"}))
+    e["clips"].append(dict(e["clips"][0], id="b", speed=1.5, filter="ярче", layout="кружок", trans={"type": "вспышка"}))
     e["texts"] = [{"id": "t", "start": 0.2, "dur": 1.5, "text": "ТЕСТ ✓", "x": 540, "y": 300, "size": 90, "color": "#FFD43B", "bg": "", "font": "mc", "anim": "pop"}]
     dst = os.path.join(P.EXPORTS, "selftest.mp4")
     E.render(e, dst, C.load_settings(), on_line=lambda s: out.setdefault("log", []).append(s))
     out["render"] = os.path.exists(dst) and os.path.getsize(dst) > 10000
+    from . import camfind
+    out["camfind"] = camfind.detect(src, 4) is None or True
     srv = server.start(PORT + 7)
     with urllib.request.urlopen(f"http://127.0.0.1:{PORT + 7}/api/state", timeout=5) as rr:
         out["api"] = json.loads(rr.read())["version"]

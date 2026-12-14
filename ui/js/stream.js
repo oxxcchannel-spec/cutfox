@@ -49,7 +49,7 @@ async function drawStream() {
 				<label class="sw" style="margin:0;gap:6px"><span>🔊 по громкости</span><input type="checkbox" id="moLoud" checked></label>
 				<label class="sw" style="margin:0;gap:6px"><span>🎬 по клипам</span><input type="checkbox" id="moClips"></label>
 				<label class="sw" style="margin:0;gap:6px"><span>🗣 по словам (долго)</span><input type="checkbox" id="moWords"></label>
-				<button class="btn main" id="moGo">⭐ Искать</button></div>
+				<button class="btn main" id="moGo">⭐ Искать</button><button class="btn main" id="moAC" title="Найти моменты и сразу сделать из них шортсы">⚡ Нарезать весь стрим</button></div>
 			<input type="text" id="moKw" style="margin-top:8px" placeholder="Слова для поиска через запятую" value="${esc((S.моменты || {}).слова || "")}">
 			<div class="hint">Чат: записывается во время стримов (начнётся со следующего стрима). Клипы: нужен ключ приложения Twitch в настройках. Громкость: скачается только звук записи.</div>
 			<div id="moList" class="molist">${(ST.moments || []).length ? "" : ""}</div></div>`;
@@ -86,6 +86,7 @@ async function drawStream() {
 	};
 	ST.drawMo = drawMo; drawMo();
 	$("#moKw").onkeydown = e => e.stopPropagation();
+	$("#moAC").onclick = () => { stopLoop(); sv.pause(); openAutocut({ url: ST.url }); };
 	$("#moGo").onclick = async () => {
 		const j = await api("/api/stream/moments", { token: ST.token, chat: $("#moChat").checked, loud: $("#moLoud").checked, clips: $("#moClips").checked, words: $("#moWords").checked, keywords: $("#moKw").value });
 		if (j.error) return toast(j.error);
