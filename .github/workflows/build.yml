@@ -9,9 +9,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -47,8 +52,11 @@ jobs:
 
       - name: Самопроверка собранной программы
         shell: pwsh
+        timeout-minutes: 10
         run: |
-          $p = Start-Process dist/Cutfox/Cutfox.exe -ArgumentList "--selftest" -PassThru -Wait -NoNewWindow
+          $p = Start-Process dist/Cutfox/Cutfox.exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(480000)) { $p.Kill(); Write-Host "killed" }
+          if (Test-Path selftest.log) { Get-Content selftest.log -Tail 40 }
           if (Test-Path selftest.json) { Get-Content selftest.json }
           if ($p.ExitCode -ne 0) { throw "selftest failed: $($p.ExitCode)" }
 

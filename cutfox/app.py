@@ -56,15 +56,38 @@ class Bridge:
 
 def selftest():
     """Проверка собранной программы без окна: ffmpeg, сервер, монтаж, сборка ролика. Для CI."""
+    import traceback
+    res = os.path.join(os.getcwd(), "selftest.json")
+    logf = open(os.path.join(os.getcwd(), "selftest.log"), "w", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr = logf
+    out = {}
+
+    def finish(code):
+        with open(res, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=1)
+        logf.flush()
+        os._exit(code)
+    threading.Timer(420, lambda: (out.__setitem__("error", "timeout"), finish(3))).start()
+    try:
+        _selftest(out)
+    except Exception:
+        out["error"] = traceback.format_exc()
+        finish(1)
+    ok = out.get("render") and out.get("ui") == 200 and out.get("webview") is True and out.get("whisper") is True
+    finish(0 if ok else 1)
+
+
+def _selftest(out):
     import tempfile, subprocess
     tmp = tempfile.mkdtemp(prefix="cutfox_test_")
     os.environ["CUTFOX_DATA"] = os.path.join(tmp, "data"); os.environ["CUTFOX_WORK"] = os.path.join(tmp, "work")
     from . import paths as P, server, core as C, edit as E
     P.ensure()
-    out = {"ffmpeg": P.FFMPEG, "ytdlp": P.YTDLP[0], "res": P.RES}
+    out.update({"ffmpeg": P.FFMPEG, "ytdlp": P.YTDLP[0], "res": P.RES})
     src = os.path.join(P.MEDIA, "test.mp4")
     r = subprocess.run([P.FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:d=4:r=30", "-f", "lavfi", "-i",
-                        "sine=f=300:d=4", "-shortest", "-c:v", "libx264", "-c:a", "aac", src], capture_output=True, text=True)
+                        "sine=f=300:d=4", "-shortest", "-c:v", "libx264", "-c:a", "aac", src], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, creationflags=0x08000000 if os.name == "nt" else 0)
     out["make_src"] = r.returncode
     S = C.load_settings(); S["субтитры"]["включить"] = False; S["общее"]["первый_запуск"] = False; C.save_settings(S)
     e = E.new_edit("test.mp4", "selftest")
@@ -88,11 +111,6 @@ def selftest():
         out["whisper"] = True
     except Exception as ex:
         out["whisper"] = str(ex)
-    ok = out["render"] and out["ui"] == 200 and out["webview"] is True and out["whisper"] is True
-    with open(os.path.join(os.getcwd(), "selftest.json"), "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
-    print(json.dumps(out, ensure_ascii=False, indent=1))
-    os._exit(0 if ok else 1)
 
 
 def main():

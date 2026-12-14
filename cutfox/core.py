@@ -17,7 +17,7 @@ FFMPEG = P.FFMPEG
 FFPROBE = P.FFPROBE
 YTDLP = P.YTDLP
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm", ".flv", ".ts")
-NOWIN = {"creationflags": 0x08000000} if os.name == "nt" else {}
+NOWIN = dict({"creationflags": 0x08000000} if os.name == "nt" else {}, stdin=subprocess.DEVNULL)
 UTF8_ENV = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
 
 DEFAULTS = {
