@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Cutfox</title>
+<link rel="icon" href="/file/res/assets/icon.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app2">
+	<header id="hdr">
+		<div class="logo mc">CUTFOX</div>
+		<select id="edSel" title="Монтаж"></select>
+		<button class="btn sm" id="edDel" title="Удалить монтаж">🗑</button>
+		<span class="saved" id="saved">сохранено ✓</span>
+		<div class="sp"></div>
+		<button class="btn sm" id="jobsBtn" title="Задачи">⏳ <span id="jobsN">0</span></button>
+		<button class="btn sm" id="layBtn" title="Где на кадре игра и камера/аватар">▣ Раскладка</button>
+		<button class="btn sm" id="setBtn">⚙ Настройки</button>
+		<button class="btn sm main" id="expBtn">🎬 Экспорт</button>
+	</header>
+	<section id="lib">
+		<div class="ltabs" id="ltabs"></div>
+		<div id="libBody"></div>
+	</section>
+	<section id="player">
+		<div class="pwrap"><div class="phone" id="phone"><canvas id="ph" width="540" height="960"></canvas>
+			<div class="safe" id="safe"><i style="right:0;top:42%;width:15%;height:38%"></i><i style="left:0;right:0;bottom:0;height:17%"></i><i style="left:0;right:0;top:0;height:7%"></i></div>
+			<div class="pempty" id="pempty"></div></div></div>
+		<div class="pctrl"><button class="btn" id="pbtn" title="Пробел">▶</button><span id="tcode" class="tcode"></span><div class="sp"></div>
+			<label class="sw" style="margin:0;gap:6px" title="Показать, что закроют кнопки TikTok"><span>зоны TikTok</span><input type="checkbox" id="safeT"></label></div>
+	</section>
+	<section id="props">
+		<div class="ptabs"><div class="tab on" data-p="props">Свойства</div><div class="tab" data-p="export">Экспорт</div></div>
+		<div id="panel"></div>
+	</section>
+	<section id="tlwrap"></section>
+</div>
+<div id="drawer"><div class="dhead"><b class="mc">НАСТРОЙКИ</b><button class="btn sm" id="drClose">✕</button></div><div id="settings"></div></div>
+<div id="modal"><div id="modalBody"></div></div>
+<div id="jobsPop"><div id="jobs"></div></div>
+<div id="vids"></div>
+<div class="toast" id="toast"></div>
+<script src="js/i18n.js"></script>
+<script src="js/core.js"></script>
+<script src="js/stream.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/wizard.js"></script>
+</body>
+</html>

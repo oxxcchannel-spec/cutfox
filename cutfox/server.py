@@ -1,0 +1,632 @@
+# -*- coding: utf-8 -*-
+"""Локальный HTTP-API Cutfox. Слушает только 127.0.0.1; окно программы (WebView2) ходит сюда."""
+import json, mimetypes, os, re, shutil, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request, uuid
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+from . import __version__
+from . import paths as P
+from . import core as C
+from . import edit as E
+from . import inserts as SR
+from . import jobs as J
+from . import publish as PUB
+
+STREAMS = {}
+GET, POST = {}, {}
+WINDOW = {"focus": None}
+
+
+def route(table, path):
+    def deco(fn):
+        table[path] = fn
+        return fn
+    return deco
+
+
+# ---------------------------------------------------------------- помощники
+def src_path(name):
+    return E.src_path(name)
+
+
+def text(name, value=None):
+    p = P.text_file(name)
+    if value is None:
+        return open(p, encoding="utf-8-sig").read() if os.path.exists(p) else ""
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(value)
+
+
+def thumb_meta(base):
+    tj = os.path.join(P.THUMBS, base + ".json")
+    if os.path.exists(tj):
+        try:
+            with open(tj, encoding="utf-8") as fh:
+                return json.load(fh)
+        except ValueError:
+            return None
+    return None
+
+
+def list_media():
+    out = []
+    for d in (P.MEDIA, P.DONE):
+        if not os.path.isdir(d):
+            continue
+        for f in os.listdir(d):
+            p = os.path.join(d, f)
+            if not (os.path.isfile(p) and f.lower().endswith(C.VIDEO_EXT)) or f.endswith(".part"):
+                continue
+            pr = C.load_project(p)
+            base = os.path.splitext(f)[0]
+            th = thumb_meta(base)
+            out.append({"name": f, "thumb": P.virt(os.path.join(P.THUMBS, base + ".jpg")) if th else None,
+                        "cols": th["cols"] if th else 1, "dur": pr["info"]["dur"] if pr else None,
+                        "recognized": bool(pr and (pr.get("recognized") or pr.get("words"))), "src": P.virt(p),
+                        "mtime": os.path.getmtime(p), "size": os.path.getsize(p)})
+    out.sort(key=lambda c: -c["mtime"])
+    return out
+
+
+def source_payload(src):
+    pr = C.load_project(src_path(src))
+    if not pr or "rms" not in pr:
+        return {"ready": False, "name": src}
+    th = None
+    try:
+        th = E.thumbs(src)
+    except Exception:
+        pass
+    return {"ready": True, "name": src, "info": pr["info"], "rms": pr.get("rms") or [], "hop": pr.get("hop", 0.05),
+            "words": pr.get("words") or [], "rec": pr.get("rec") or [], "thumbs": th, "file": P.virt(src_path(src))}
+
+
+TPL_KEYS = ["субтитры", "зумы", "раскладка", "оформление", "тишина", "звук"]
+
+
+def load_templates():
+    try:
+        with open(P.TEMPLATES, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def save_templates(t):
+    with open(P.TEMPLATES, "w", encoding="utf-8") as f:
+        json.dump(t, f, ensure_ascii=False, indent=1)
+
+
+def fonts_list():
+    out = []
+    from fontTools.ttLib import TTFont
+    for d in (P.FONTS, P.USER_FONTS):
+        if os.path.isdir(d):
+            for f in sorted(os.listdir(d)):
+                if f.lower().endswith((".ttf", ".otf")):
+                    try:
+                        fam = TTFont(os.path.join(d, f), lazy=True)["name"].getDebugName(1)
+                    except Exception:
+                        continue
+                    out.append({"family": fam, "file": P.virt(os.path.join(d, f))})
+    return out
+
+
+# ---------------------------------------------------------------- GET
+@route(GET, "/api/state")
+def g_state(h, q):
+    S = C.load_settings()
+    return {"version": __version__, "clips": list_media(), "settings": S, "defaults": C.DEFAULTS,
+            "hashtags": text("hashtags.txt"), "dictionary": text("dictionary.txt"), "jobs": J.recent(),
+            "paths": {"work": P.WORK, "data": P.DATA}, "fonts": fonts_list()}
+
+
+@route(GET, "/api/edits")
+def g_edits(h, q):
+    return {"edits": E.list_edits()}
+
+
+@route(GET, "/api/edit")
+def g_edit(h, q):
+    e = E.load_edit(q["id"])
+    vid = E.out_video(e)
+    return {"edit": e, "sources": {c["src"]: source_payload(c["src"]) for c in e["clips"]},
+            "video": P.virt(vid) if os.path.exists(vid) else None}
+
+
+@route(GET, "/api/source")
+def g_source(h, q):
+    return source_payload(q["src"])
+
+
+@route(GET, "/api/templates")
+def g_templates(h, q):
+    return {"names": sorted(load_templates().keys())}
+
+
+@route(GET, "/api/search")
+def g_search(h, q):
+    if q.get("kind") == "local":
+        return {"results": SR.local_list(), "errors": []}
+    return SR.search(q.get("kind", "sound"), q.get("q", "").strip(), C.load_settings())
+
+
+@route(GET, "/api/job")
+def g_job(h, q):
+    j = J.JOBS.get(q.get("id"))
+    return J.public(j) if j else {"state": "нет"}
+
+
+@route(GET, "/api/first")
+def g_first(h, q):
+    from . import migrate, mcfont
+    S = C.load_settings()
+    return {"first": not os.path.exists(P.SETTINGS) or S["общее"].get("первый_запуск", True), "old": migrate.old_dir(),
+            "minecraft": bool(mcfont.find_jars()), "mcfont": mcfont.available(), "work": P.WORK,
+            "models": [m for m in os.listdir(P.MODELS)] if os.path.isdir(P.MODELS) else []}
+
+
+@route(GET, "/api/update")
+def g_update(h, q):
+    from . import updater
+    try:
+        return updater.check()
+    except Exception as ex:
+        return {"newer": False, "error": str(ex), "current": __version__}
+
+
+# ---------------------------------------------------------------- POST
+@route(POST, "/api/settings")
+def p_settings(h, d):
+    old = C.load_settings()
+    C.save_settings(C.deep_merge(C.DEFAULTS, d))
+    restart = (old["общее"].get("папка") or "") != (d.get("общее", {}).get("папка") or "")
+    return {"ok": True, "restart": restart}
+
+
+@route(POST, "/api/text")
+def p_text(h, d):
+    if d["file"] not in ("hashtags.txt", "dictionary.txt"):
+        return {"error": "нельзя"}, 400
+    text(d["file"], d["text"])
+    return {"ok": True}
+
+
+@route(POST, "/api/link")
+def p_link(h, d):
+    url = d["url"].strip()
+    return J.new_job("ссылка", url, lambda line, prog: os.path.basename(C.download_link(url, line) or ""))
+
+
+@route(POST, "/api/stream/open")
+def p_stream_open(h, d):
+    url = d["url"].strip()
+    info = C.stream_info(url)
+    fmts = [f for f in info.get("formats") or [] if f.get("url") and f.get("vcodec") != "none"]
+    if not fmts:
+        return {"error": "в этой ссылке не нашлось видео"}, 400
+    def score(f):
+        hh = f.get("height") or 0
+        return (0 if (f.get("acodec") not in (None, "none")) else 1, abs(hh - 480) if hh else 9999)
+    f = sorted(fmts, key=score)[0]
+    tok = uuid.uuid4().hex[:10]
+    hls = "m3u8" in (f.get("protocol") or "")
+    STREAMS[tok] = {"url": url, "play": f["url"], "hls": hls, "headers": f.get("http_headers") or {},
+                    "hosts": {urllib.parse.urlparse(f["url"]).hostname}, "title": info.get("title") or "stream",
+                    "info": {"id": info.get("id"), "timestamp": info.get("timestamp"), "duration": info.get("duration"),
+                             "channel": info.get("uploader_id") or info.get("uploader") or info.get("channel")}}
+    return {"token": tok, "title": info.get("title"), "duration": info.get("duration"), "hls": hls,
+            "src": f"/api/hls/{tok}/index.m3u8", "heights": sorted({x.get("height") for x in fmts if x.get("height")}),
+            "uploader": info.get("uploader") or info.get("channel"), "live": info.get("is_live")}
+
+
+@route(POST, "/api/stream/moments")
+def p_moments(h, d):
+    from . import moments as MO
+    st = STREAMS[d["token"]]
+    opts = {k: d.get(k) for k in ("chat", "loud", "words", "clips", "max")}
+    opts["keywords"] = [k for k in re.split(r"[,\n]", d.get("keywords") or "") if k.strip()]
+    opts["channel"] = (C.load_settings()["общее"].get("канал") or st["info"].get("channel") or "").lower()
+    return J.new_job("моменты", st["title"], lambda line, prog: MO.find(st["url"], st["info"], opts, C.load_settings(), line, prog))
+
+
+@route(POST, "/api/stream/cut")
+def p_stream_cut(h, d):
+    st = STREAMS[d["token"]]
+    a, b = float(d["start"]), float(d["end"])
+    def fn(line, prog):
+        path = C.download_section(st["url"], a, b, st["title"], line, int(d.get("height", 1080)))
+        return os.path.basename(path) if path else None
+    return J.new_job("кусок стрима", st["title"], fn)
+
+
+@route(POST, "/api/edit/new")
+def p_edit_new(h, d):
+    src = d.get("src")
+    if src:
+        pr = C.load_project(src_path(src))
+        if not pr or "rms" not in pr:
+            def fn(line, prog):
+                E.src_project(src, C.load_settings(), line); E.thumbs(src)
+                return E.new_edit(src)["id"]
+            return J.new_job("новый монтаж", src, fn)
+    e = E.new_edit(src, d.get("name"))
+    return {"state": "готово", "result": e["id"], "kind": "новый монтаж"}
+
+
+@route(POST, "/api/edit/save")
+def p_edit_save(h, d):
+    E.save_edit(d["edit"]); return {"ok": True}
+
+
+@route(POST, "/api/edit/delete")
+def p_edit_delete(h, d):
+    E.delete_edit(d["id"]); return {"ok": True}
+
+
+@route(POST, "/api/source/prepare")
+def p_source_prepare(h, d):
+    src = d["src"]
+    return J.new_job("подготовка", src, lambda line, prog: (E.src_project(src, C.load_settings(), line), E.thumbs(src), src)[2])
+
+
+@route(POST, "/api/source/delete")
+def p_source_delete(h, d):
+    p = src_path(d["src"])
+    os.makedirs(P.TRASH, exist_ok=True)
+    shutil.move(p, os.path.join(P.TRASH, os.path.basename(p)))
+    return {"ok": True}
+
+
+@route(POST, "/api/edit/auto")
+def p_edit_auto(h, d):
+    eid, what = d["id"], d["what"]
+    def fn(line, prog):
+        S = C.load_settings(); e = E.load_edit(eid)
+        if what == "silence":
+            n = E.auto_silence(e, S); msg = f"Вырезано тишины: {n:.1f} с"
+        else:
+            n = E.auto_zooms(e, S); msg = f"Зумов: {n}"
+        E.save_edit(e); line(msg)
+        return {"edit": e, "msg": msg}
+    return J.new_job("авто", eid, fn)
+
+
+@route(POST, "/api/edit/recognize")
+def p_edit_recognize(h, d):
+    eid = d["id"]
+    return J.new_job("субтитры", eid, lambda line, prog: (E.recognize(E.load_edit(eid), C.load_settings(), line, prog), "ok")[1])
+
+
+@route(POST, "/api/edit/render")
+def p_edit_render(h, d):
+    eid = d["id"]
+    def fn(line, prog):
+        S = C.load_settings(); e = E.load_edit(eid)
+        if S["субтитры"]["включить"]:
+            E.recognize(e, S, line, lambda p: prog(p * 0.3))
+        line("Собираю видео…")
+        dst = E.out_video(e)
+        E.render(e, dst, S, lambda p: prog(0.3 + p * 0.7), line)
+        cap = e.get("caption") or E.caption(e, S)
+        with open(dst[:-4] + ".txt", "w", encoding="utf-8") as f:
+            f.write(cap)
+        return {"video": P.virt(dst), "caption": cap}
+    return J.new_job("сборка", eid, fn)
+
+
+@route(POST, "/api/edit/caption")
+def p_edit_caption(h, d):
+    return {"caption": E.caption(E.load_edit(d["id"]), C.load_settings())}
+
+
+@route(POST, "/api/words")
+def p_words(h, d):
+    pr = C.load_project(src_path(d["src"]))
+    pr["words"] = sorted(d["words"], key=lambda w: w["s"])
+    C.save_project(src_path(d["src"]), pr)
+    return {"ok": True}
+
+
+@route(POST, "/api/templates/save")
+def p_tpl_save(h, d):
+    t = load_templates(); S = C.load_settings()
+    t[d["name"]] = {k: S[k] for k in TPL_KEYS if k in S}
+    save_templates(t); return {"ok": True}
+
+
+@route(POST, "/api/templates/apply")
+def p_tpl_apply(h, d):
+    t = load_templates(); S = C.load_settings()
+    for k, v in t.get(d["name"], {}).items():
+        S[k] = C.deep_merge(S.get(k, {}), v) if isinstance(v, dict) else v
+    C.save_settings(S); return {"ok": True}
+
+
+@route(POST, "/api/templates/delete")
+def p_tpl_delete(h, d):
+    t = load_templates(); t.pop(d["name"], None); save_templates(t); return {"ok": True}
+
+
+@route(POST, "/api/edit/publish")
+def p_publish(h, d):
+    e = E.load_edit(d["id"]); vid = E.out_video(e)
+    if not os.path.exists(vid):
+        return {"error": "сначала собери видео"}, 400
+    cap = d.get("caption") or e.get("caption") or E.caption(e, C.load_settings())
+    return {"ok": True, "text": PUB.publish(d.get("target", "tiktok"), vid, cap, e["name"])}
+
+
+@route(POST, "/api/insert/fetch")
+def p_insert_fetch(h, d):
+    item = d["item"]
+    if item.get("local"):
+        return {"state": "готово", "result": SR.describe(P.resolve(item["local"]), {"type": item["type"], "title": item["title"]})}
+    return J.new_job("вставка", item.get("title") or item["type"], lambda line, prog: SR.fetch(item, line))
+
+
+@route(POST, "/api/open")
+def p_open(h, d):
+    folder = {"exports": P.EXPORTS, "media": P.MEDIA, "work": P.WORK, "data": P.DATA}.get(d.get("folder"), P.WORK)
+    PUB.open_folder(folder); return {"ok": True}
+
+
+@route(POST, "/api/first/done")
+def p_first_done(h, d):
+    S = C.load_settings()
+    S = C.deep_merge(S, d.get("settings") or {})
+    S["общее"]["первый_запуск"] = False
+    C.save_settings(S)
+    if d.get("hashtags") is not None:
+        text("hashtags.txt", d["hashtags"])
+    return {"ok": True, "restart": bool((d.get("settings") or {}).get("общее", {}).get("папка"))}
+
+
+@route(POST, "/api/migrate")
+def p_migrate(h, d):
+    from . import migrate
+    return J.new_job("перенос", "Клипы", lambda line, prog: migrate.run(line))
+
+
+@route(POST, "/api/mcfont")
+def p_mcfont(h, d):
+    from . import mcfont
+    return J.new_job("шрифт", "minecraft", lambda line, prog: mcfont.build())
+
+
+@route(POST, "/api/update/install")
+def p_update_install(h, d):
+    from . import updater
+    def fn(line, prog):
+        updater.install(d["url"], prog)
+        line("Устанавливаю обновление — Cutfox перезапустится")
+        threading.Timer(1.5, lambda: os._exit(0)).start()
+        return "ok"
+    return J.new_job("обновление", "cutfox", fn)
+
+
+@route(POST, "/api/obs-script")
+def p_obs_script(h, d):
+    """Скрипт для OBS: при старте стрима Cutfox записывает чат (для поиска моментов)."""
+    exe = sys.executable if P.FROZEN else "Cutfox.exe"
+    ch = (C.load_settings()["общее"].get("канал") or "").strip().lower()
+    lua = f'''-- Cutfox: запись чата Twitch во время стрима (для поиска лучших моментов)
+obs = obslua
+local exe = [[{exe}]]
+local function run(args) os.execute('start "" /b "' .. exe .. '" ' .. args) end
+local function on_event(e)
+  if e == obs.OBS_FRONTEND_EVENT_STREAMING_STARTED then run("--chatlog {ch}")
+  elseif e == obs.OBS_FRONTEND_EVENT_STREAMING_STOPPED then run("--chatlog-stop") end
+end
+function script_description() return "Cutfox: запись чата во время стрима" end
+function script_load(s) obs.obs_frontend_add_event_callback(on_event) end
+'''
+    out = os.path.join(P.WORK, "cutfox-obs.lua")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(lua)
+    PUB.reveal(out)
+    return {"ok": True, "file": out}
+
+
+@route(POST, "/api/asset/import")
+def p_asset_import(h, d):
+    p = d.get("path") or ""
+    if not os.path.isfile(p):
+        return {"error": "файл не найден"}, 400
+    dst_dir = os.path.join(P.DATA, "assets"); os.makedirs(dst_dir, exist_ok=True)
+    dst = os.path.join(dst_dir, os.path.basename(p))
+    shutil.copy2(p, dst)
+    return {"file": P.virt(dst)}
+
+
+@route(POST, "/api/focus")
+def p_focus(h, d):
+    if WINDOW["focus"]:
+        WINDOW["focus"]()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- HTTP
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def send_json(self, obj, code=200):
+        b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b)
+
+    def reply(self, res):
+        if isinstance(res, tuple):
+            self.send_json(res[0], res[1])
+        else:
+            self.send_json(res)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(u.query))
+        try:
+            if u.path in GET:
+                return self.reply(GET[u.path](self, q))
+            if u.path.startswith("/api/hls/"):
+                return self.hls(u.path, q)
+            if u.path.startswith("/file/"):
+                return self.serve_file(urllib.parse.unquote(u.path[len("/file/"):]))
+            if u.path == "/" or not u.path.startswith("/api/"):
+                rel = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
+                p = os.path.realpath(os.path.join(P.UI, *rel.split("/")))
+                if p.startswith(os.path.realpath(P.UI)) and os.path.isfile(p):
+                    return self.serve_path(p, cache=False)
+            self.send_json({"error": "нет такого"}, 404)
+        except (ConnectionError, BrokenPipeError):
+            pass
+        except Exception as e:
+            traceback.print_exc()
+            try:
+                self.send_json({"error": str(e)}, 500)
+            except Exception:
+                pass
+
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(u.query))
+        try:
+            if u.path in ("/api/upload", "/api/insert/upload"):
+                name = os.path.basename(q["name"])
+                to_media = u.path == "/api/upload"
+                if to_media and not name.lower().endswith(C.VIDEO_EXT):
+                    return self.send_json({"error": "это не видео"}, 400)
+                d = P.MEDIA if to_media else P.INSERTS
+                os.makedirs(d, exist_ok=True)
+                n = int(self.headers.get("Content-Length") or 0)
+                dst = os.path.join(d, name)
+                with open(dst + ".part", "wb") as f:
+                    while n > 0:
+                        chunk = self.rfile.read(min(1 << 20, n))
+                        if not chunk:
+                            break
+                        f.write(chunk); n -= len(chunk)
+                os.replace(dst + ".part", dst)
+                return self.send_json({"ok": True, "name": name} if to_media else SR.describe(dst))
+            if u.path == "/api/import":
+                # файлы, выбранные в окне Windows: копируем в Media
+                d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                names = []
+                for p in d.get("paths") or []:
+                    if os.path.isfile(p) and p.lower().endswith(C.VIDEO_EXT):
+                        dst = os.path.join(P.MEDIA, os.path.basename(p))
+                        if os.path.abspath(p) != os.path.abspath(dst):
+                            shutil.copy2(p, dst)
+                        names.append(os.path.basename(p))
+                return self.send_json({"ok": True, "names": names})
+            n = int(self.headers.get("Content-Length") or 0)
+            d = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            if u.path in POST:
+                return self.reply(POST[u.path](self, d))
+            self.send_json({"error": "нет такого"}, 404)
+        except Exception as e:
+            traceback.print_exc()
+            self.send_json({"error": str(e)}, 500)
+
+    def hls(self, path, q):
+        tok = path.split("/")[3]
+        st = STREAMS.get(tok)
+        if not st:
+            return self.send_json({"error": "стрим не открыт"}, 404)
+        kind = path.split("/")[4] if len(path.split("/")) > 4 else "index.m3u8"
+        url = st["play"] if kind == "index.m3u8" else q.get("u", "")
+        if urllib.parse.urlparse(url).hostname not in st["hosts"]:
+            return self.send_json({"error": "чужой адрес"}, 403)
+        hdr = dict(st.get("headers") or {})
+        if self.headers.get("Range"):
+            hdr["Range"] = self.headers["Range"]
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=30)
+        except urllib.error.HTTPError as e:
+            r = e
+        ctype = r.headers.get("Content-Type", "")
+        is_pl = kind in ("index.m3u8", "p") or ".m3u8" in urllib.parse.urlparse(url).path or "mpegurl" in ctype.lower()
+        if st["hls"] and is_pl:
+            body = r.read().decode("utf-8", "replace")
+            base = r.geturl() if hasattr(r, "geturl") else url
+            outl = []
+            for line in body.splitlines():
+                if line and not line.startswith("#"):
+                    ab = urllib.parse.urljoin(base, line.strip())
+                    st["hosts"].add(urllib.parse.urlparse(ab).hostname)
+                    k = "p" if ".m3u8" in urllib.parse.urlparse(ab).path else "s"
+                    line = f"/api/hls/{tok}/{k}?u=" + urllib.parse.quote(ab, safe="")
+                elif 'URI="' in line:
+                    def fix(m):
+                        ab = urllib.parse.urljoin(base, m.group(1)); st["hosts"].add(urllib.parse.urlparse(ab).hostname)
+                        return 'URI="/api/hls/' + tok + "/s?u=" + urllib.parse.quote(ab, safe="") + '"'
+                    line = re.sub(r'URI="([^"]+)"', fix, line)
+                outl.append(line)
+            b = "\n".join(outl).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+            self.send_header("Content-Length", str(len(b))); self.send_header("Cache-Control", "no-store")
+            self.end_headers(); self.wfile.write(b)
+            return
+        data = r.read()
+        self.send_response(getattr(r, "status", 200))
+        for hh in ("Content-Type", "Content-Range", "Accept-Ranges"):
+            if r.headers.get(hh):
+                self.send_header(hh, r.headers[hh])
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def serve_file(self, vpath):
+        p = os.path.realpath(P.resolve(vpath))
+        roots = [os.path.realpath(r) for r in P.ROOTS.values()]
+        if not any(p.startswith(r + os.sep) for r in roots) or not os.path.isfile(p):
+            return self.send_json({"error": "нет файла"}, 404)
+        self.serve_path(p)
+
+    def serve_path(self, p, cache=False):
+        size = os.path.getsize(p)
+        ctype = mimetypes.guess_type(p)[0] or ("font/ttf" if p.endswith(".ttf") else "application/octet-stream")
+        if p.endswith(".js"):
+            ctype = "text/javascript; charset=utf-8"
+        elif p.endswith((".html", ".css")):
+            ctype += "; charset=utf-8"
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        if rng and rng.startswith("bytes="):
+            a, _, b = rng[6:].partition("-")
+            if a:
+                start = int(a); end = int(b) if b else size - 1
+            else:
+                start = size - int(b)
+            end = min(end, size - 1)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Cache-Control", "no-store" if not cache else "max-age=3600")
+        self.end_headers()
+        with open(p, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = f.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk); left -= len(chunk)
+
+
+def start(port):
+    P.ensure()
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
