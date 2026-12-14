@@ -72,10 +72,13 @@ jobs:
           name: Cutfox-Setup-${{ steps.ver.outputs.version }}
           path: dist/Cutfox-Setup-*.exe
 
-      - name: Релиз
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Релиз (если такой версии ещё нет)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" (Get-Item dist/Cutfox-Setup-*.exe).FullName --title "Cutfox ${{ steps.ver.outputs.version }}" --notes-file CHANGELOG.md
+          $tag = "v${{ steps.ver.outputs.version }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { Write-Host "$tag уже выпущен"; exit 0 }
+          gh release create $tag (Get-Item dist/Cutfox-Setup-*.exe).FullName --target ${{ github.sha }} --title "Cutfox ${{ steps.ver.outputs.version }}" --notes-file CHANGELOG.md
