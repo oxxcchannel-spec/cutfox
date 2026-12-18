@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Cutfox — доступ выдан</title>
+<style>
+	:root { color-scheme: dark; }
+	body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: radial-gradient(circle at 30% 20%, #3a1d63, #120c1c 60%); color: #fff; font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+	.card { width: min(92vw, 460px); background: #1d1430cc; border: 1px solid #ffffff22; border-radius: 18px; padding: 28px 24px; text-align: center; box-shadow: 0 20px 60px #0008; }
+	h1 { font-size: 22px; margin: 6px 0 10px; }
+	.code { font: 600 15px/1.4 ui-monospace, Consolas, monospace; background: #0008; border: 1px solid #ffffff2a; border-radius: 10px; padding: 12px; word-break: break-all; user-select: all; margin: 14px 0; }
+	button, a.btn { display: inline-block; margin: 6px 4px; padding: 11px 18px; border-radius: 12px; border: 0; background: #8a2be2; color: #fff; font: 600 15px system-ui; cursor: pointer; text-decoration: none; }
+	a.btn.alt { background: #ffffff18; }
+	.hint { opacity: .75; font-size: 14px; }
+	.big { font-size: 46px; }
+</style>
+</head>
+<body>
+<div class="card" id="c"></div>
+<script>
+	const q = new URLSearchParams(location.search), code = q.get("code"), state = q.get("state"), err = q.get("error_description") || q.get("error");
+	const c = document.getElementById("c");
+	const esc = s => String(s).replace(/[&<>"]/g, x => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[x]));
+	if (err) {
+		c.innerHTML = `<div class="big">✗</div><h1>Доступ не выдан</h1><p class="hint">${esc(err)}</p>`;
+	} else if (!code) {
+		c.innerHTML = `<div class="big">🦊</div><h1>Cutfox</h1><p class="hint">Эта страница принимает код доступа, когда ты подключаешь аккаунт к Cutfox. Сама по себе она ничего не делает.</p>`;
+	} else {
+		const full = location.href;
+		const local = "http://127.0.0.1:37291/callback/?" + new URLSearchParams({ code, state: state || "" });
+		c.innerHTML = `<div class="big">✓</div><h1>Доступ выдан!</h1>
+			<p>Скопируй эту ссылку и отправь тому, кто делает тебе клипы:</p>
+			<div class="code" id="v">${esc(full)}</div>
+			<button id="cp">📋 Скопировать</button>
+			<p class="hint">Если Cutfox открыт на этом же компьютере — можно сразу:</p>
+			<a class="btn alt" href="${esc(local)}">Отправить в Cutfox на этом ПК</a>
+			<p class="hint">Пароль никто не видит. Отозвать доступ можно в настройках своего аккаунта в любой момент.</p>`;
+		document.getElementById("cp").onclick = async () => {
+			try { await navigator.clipboard.writeText(full); } catch (e) { const r = document.createRange(); r.selectNode(document.getElementById("v")); getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy"); }
+			document.getElementById("cp").textContent = "✓ Скопировано";
+		};
+	}
+</script>
+</body>
+</html>

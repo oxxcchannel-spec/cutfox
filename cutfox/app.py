@@ -6,7 +6,7 @@
   Cutfox.exe --chatlog-stop     — остановить запись чата
   Cutfox.exe --browser          — открыть интерфейс в браузере (если окно не запускается)
 """
-import json, os, socket, sys, threading, time, urllib.request, webbrowser
+import json, os, sys, threading, time, urllib.request, webbrowser
 
 PORT = int(os.environ.get("CUTFOX_PORT", "37291"))
 
@@ -73,7 +73,8 @@ def selftest():
     except Exception:
         out["error"] = traceback.format_exc()
         finish(1)
-    ok = out.get("render") and out.get("ui") == 200 and out.get("webview") is True and out.get("whisper") is True
+    ok = (out.get("render") and out.get("render_square") and out.get("frame") and out.get("ui") == 200 and out.get("webview") is True
+          and out.get("whisper") is True and out.get("qrcode") is True)
     finish(0 if ok else 1)
 
 
@@ -91,15 +92,33 @@ def _selftest(out):
     out["make_src"] = r.returncode
     S = C.load_settings(); S["субтитры"]["включить"] = False; S["общее"]["первый_запуск"] = False; C.save_settings(S)
     e = E.new_edit("test.mp4", "selftest")
-    e["clips"].append(dict(e["clips"][0], id="b", speed=1.5, filter="ярче", layout="кружок", trans={"type": "вспышка"}))
-    e["texts"] = [{"id": "t", "start": 0.2, "dur": 1.5, "text": "ТЕСТ ✓", "x": 540, "y": 300, "size": 90, "color": "#FFD43B", "bg": "", "font": "mc", "anim": "pop"}]
+    c0 = e["clips"][0]; c0.update(out=2.0, trans={"type": "растворение", "dur": 0.5}, fx=[{"id": "kino", "k": 0.7}])
+    e["clips"].append(dict(c0, id="b", start=2.0, **{"in": 2.0, "out": 4.0}, speed=1.5, filter="ярче", layout="кружок", trans={"type": "вспышка"},
+                           fx=[{"id": "glow"}], kf={"s": [[0, 100], [1, 120, True]]}))
+    e["clips"].append(dict(c0, id="c", start=4.0, **{"in": 0.5, "out": 1.5}, layout="два спикера", trans=None, fx=[]))
+    e["fxl"] = [{"id": "L", "start": 1.0, "dur": 1.5, "track": 3, "fx": [{"id": "vhs"}, {"id": "leak"}]}]
+    e["texts"] = [{"id": "t", "start": 0.2, "dur": 1.5, "track": 4, "text": "ТЕСТ ✓", "x": 540, "y": 300, "size": 90, "color": "#FFD43B",
+                   "anim": "переворот 3D", "d3": True, "kf": {"x": [[0, 300], [1, 700]]}}]
+    E.save_edit(e)
     dst = os.path.join(P.EXPORTS, "selftest.mp4")
     E.render(e, dst, C.load_settings(), on_line=lambda s: out.setdefault("log", []).append(s))
     out["render"] = os.path.exists(dst) and os.path.getsize(dst) > 10000
+    e["format"] = "1:1"
+    dst2 = os.path.join(P.EXPORTS, "selftest_square.mp4")
+    E.render(e, dst2, C.load_settings(), on_line=lambda s: out.setdefault("log", []).append(s))
+    out["render_square"] = os.path.exists(dst2) and os.path.getsize(dst2) > 10000
+    fr = os.path.join(P.EXPORTS, "selftest.jpg")
+    E.render(e, fr, C.load_settings(), frame_at=1.2)
+    out["frame"] = os.path.exists(fr)
+    try:
+        import qrcode  # noqa
+        out["qrcode"] = True
+    except Exception as ex:
+        out["qrcode"] = str(ex)
     from . import camfind
     out["camfind"] = camfind.detect(src, 4) is None or True
-    srv = server.start(PORT + 7)
-    with urllib.request.urlopen(f"http://127.0.0.1:{PORT + 7}/api/state", timeout=5) as rr:
+    server.start(PORT + 7)
+    with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT + 7}/api/state", headers={"Host": f"127.0.0.1:{PORT + 7}"}), timeout=5) as rr:
         st = json.loads(rr.read())
         out["api"] = st["version"]; out["fonts"] = len(st.get("fonts") or [])
     with urllib.request.urlopen(f"http://127.0.0.1:{PORT + 7}/", timeout=5) as rr:
@@ -130,7 +149,7 @@ def main():
     if _alive():
         # уже запущено — показываем окно существующей копии
         try:
-            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/api/focus", data=b"{}", method="POST"), timeout=2)
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/api/focus", data=b"{}", method="POST", headers={"X-Cutfox": "1"}), timeout=2)
         except Exception:
             pass
         return

@@ -5,7 +5,7 @@
 в «чат/ГГГГ-ММ-ДД_ЧЧ-ММ.jsonl». Останавливается, когда появляется файл «чат/stop».
 Запуск: Cutfox.exe --chatlog <канал>
 """
-import json, os, random, socket, sys, time
+import json, os, random, socket, time
 
 from . import paths as P
 DIR = P.CHAT

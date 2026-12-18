@@ -5,7 +5,7 @@
 под свободными лицензиями), YouTube-поиск через yt-dlp (мем-видео).
 С бесплатным ключом в настройках: GIPHY и Tenor (лучшие мем-GIF).
 """
-import html, json, os, re, subprocess, sys, urllib.parse, urllib.request, hashlib
+import html, json, os, re, urllib.parse, urllib.request, hashlib
 
 from . import core as C
 from . import paths as P

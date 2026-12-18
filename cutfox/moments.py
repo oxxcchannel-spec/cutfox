@@ -7,7 +7,7 @@
   громкость — крики, смех, взрывы (скачивается только звук записи);
   слова   — ключевые слова в речи (распознавание звука записи, долго).
 """
-import glob, json, math, os, re, sys, time, urllib.parse, urllib.request, wave, array
+import glob, json, math, os, re, urllib.parse, urllib.request, wave
 
 from . import core as C
 from . import paths as P
@@ -192,7 +192,7 @@ def find(url, info, opts, S, on_line=C.log, on_progress=None, wav=None):
     clips = []
     if opts.get("clips") and url:
         try:
-            clips = helix_clips(vid, opts.get("channel") or "finioxx", S.get("ключи", {}), on_line)
+            clips = helix_clips(vid, opts.get("channel") or S["общее"].get("канал") or "", S.get("ключи", {}), on_line)
         except Exception as e:
             on_line(f"Клипы: не получилось ({e})")
         for c in clips:

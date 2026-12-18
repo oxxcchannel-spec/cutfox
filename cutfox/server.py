@@ -10,8 +10,12 @@ from . import edit as E
 from . import inserts as SR
 from . import jobs as J
 from . import publish as PUB
+from . import accounts as AC
+from . import fx as FX
+from . import render as R
 
 STREAMS = {}
+from .profiles import PROFILES  # noqa: E402
 GET, POST = {}, {}
 WINDOW = {"focus": None}
 
@@ -47,6 +51,24 @@ def thumb_meta(base):
     return None
 
 
+_META = {}
+
+
+def _media_meta(p):
+    """Длительность и «распознано» без перечитывания огромного проекта каждые 8 секунд."""
+    pp = C.project_path(p)
+    try:
+        mt = os.path.getmtime(pp)
+    except OSError:
+        return None
+    m = _META.get(pp)
+    if not m or m[0] != mt:
+        pr = C.load_project(p)
+        m = (mt, {"info": pr["info"], "recognized": pr.get("recognized"), "words": bool(pr.get("words"))} if pr else None)
+        _META[pp] = m
+    return m[1]
+
+
 def list_media():
     out = []
     for d in (P.MEDIA, P.DONE):
@@ -56,13 +78,13 @@ def list_media():
             p = os.path.join(d, f)
             if not (os.path.isfile(p) and f.lower().endswith(C.VIDEO_EXT)) or f.endswith(".part"):
                 continue
-            pr = C.load_project(p)
+            pr = _media_meta(p)
             base = os.path.splitext(f)[0]
             th = thumb_meta(base)
             out.append({"name": f, "thumb": P.virt(os.path.join(P.THUMBS, base + ".jpg")) if th else None,
                         "cols": th["cols"] if th else 1, "dur": pr["info"]["dur"] if pr else None,
                         "recognized": bool(pr and (pr.get("recognized") or pr.get("words"))), "src": P.virt(p),
-                        "mtime": os.path.getmtime(p), "size": os.path.getsize(p)})
+                        "mtime": os.path.getmtime(p), "size": os.path.getsize(p), "proxy": E.has_proxy(f)})
     out.sort(key=lambda c: -c["mtime"])
     return out
 
@@ -77,7 +99,38 @@ def source_payload(src):
     except Exception:
         pass
     return {"ready": True, "name": src, "info": pr["info"], "rms": pr.get("rms") or [], "hop": pr.get("hop", 0.05),
-            "words": pr.get("words") or [], "rec": pr.get("rec") or [], "thumbs": th, "file": P.virt(src_path(src))}
+            "words": pr.get("words") or [], "rec": pr.get("rec") or [], "thumbs": th, "file": P.virt(src_path(src)),
+            "proxy": P.virt(E.proxy_path(src)) if E.has_proxy(src) else None}
+
+
+def start_proxy(src):
+    """Лёгкая копия в фоне (если исходник тяжёлый и её ещё нет)."""
+    try:
+        if E.needs_proxy(src):
+            return J.new_job("прокси", src, lambda line, prog: E.make_proxy(src, line, prog))
+    except Exception:
+        pass
+    return None
+
+
+_PEAKS = {}
+
+
+def peaks(vpath):
+    """Волна звука для дорожек A: максимум громкости каждые 0.02 с (0…1)."""
+    import numpy as np
+    path = P.resolve(vpath)
+    key = (path, os.path.getmtime(path))
+    if key in _PEAKS:
+        return _PEAKS[key]
+    r = C.run([C.FFMPEG, "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "2000", "-t", "1800", "-f", "s16le", "-"], capture_output=True, timeout=120)
+    a = np.frombuffer(r.stdout, dtype=np.int16)
+    hop = 40
+    n = len(a) // hop
+    pk = (np.abs(a[:n * hop].reshape(n, hop).astype(np.int32)).max(axis=1) / 32768.0) if n else np.zeros(0)
+    out = {"peaks": [round(float(x), 3) for x in pk], "hop": hop / 2000, "dur": round(len(a) / 2000, 3)}
+    _PEAKS[key] = out
+    return out
 
 
 TPL_KEYS = ["субтитры", "зумы", "раскладка", "оформление", "тишина", "звук"]
@@ -126,7 +179,10 @@ def g_state(h, q):
     S = C.load_settings()
     return {"version": __version__, "clips": list_media(), "settings": S, "defaults": C.DEFAULTS,
             "hashtags": text("hashtags.txt"), "dictionary": text("dictionary.txt"), "jobs": J.recent(),
-            "paths": {"work": P.WORK, "data": P.DATA}, "fonts": fonts_list()}
+            "paths": {"work": P.WORK, "data": P.DATA}, "fonts": fonts_list(),
+            "fx": FX.catalog(), "trans": {"punch": FX.PUNCH, "xfade": list(FX.XFADE.keys())},
+            "text_in": FX.TEXT_IN, "text_out": FX.TEXT_OUT, "voices": list(R.VOICES.keys()), "filters": list(R.FILTERS.keys()),
+            "formats": list(R.FORMATS.keys()), "profiles": PROFILES}
 
 
 @route(GET, "/api/edits")
@@ -138,13 +194,24 @@ def g_edits(h, q):
 def g_edit(h, q):
     e = E.load_edit(q["id"])
     vid = E.out_video(e)
-    return {"edit": e, "sources": {c["src"]: source_payload(c["src"]) for c in e["clips"]},
+    names = {c["src"] for c in e["clips"]} | {x["src"] for x in e.get("inserts") or [] if x.get("kind") == "clip"}
+    for n in names:
+        start_proxy(n)
+    return {"edit": e, "sources": {n: source_payload(n) for n in names},
             "video": P.virt(vid) if os.path.exists(vid) else None}
 
 
 @route(GET, "/api/source")
 def g_source(h, q):
     return source_payload(q["src"])
+
+
+@route(GET, "/api/peaks")
+def g_peaks(h, q):
+    try:
+        return peaks(q["file"])
+    except Exception as ex:
+        return {"error": str(ex)}
 
 
 @route(GET, "/api/templates")
@@ -289,7 +356,9 @@ def p_edit_new(h, d):
                         line("Ищу камеру на кадре…"); AC.find_camera(src, S, line)
                     except Exception as ex:
                         line(f"Камера: {ex}")
-                return E.new_edit(src)["id"]
+                eid = E.new_edit(src)["id"]
+                start_proxy(src)
+                return eid
             return J.new_job("новый монтаж", src, fn)
     e = E.new_edit(src, d.get("name"))
     return {"state": "готово", "result": e["id"], "kind": "новый монтаж"}
@@ -308,7 +377,11 @@ def p_edit_delete(h, d):
 @route(POST, "/api/source/prepare")
 def p_source_prepare(h, d):
     src = d["src"]
-    return J.new_job("подготовка", src, lambda line, prog: (E.src_project(src, C.load_settings(), line), E.thumbs(src), src)[2])
+    def fn(line, prog):
+        E.src_project(src, C.load_settings(), line); E.thumbs(src)
+        start_proxy(src)
+        return src
+    return J.new_job("подготовка", src, fn)
 
 
 @route(POST, "/api/source/delete")
@@ -348,12 +421,122 @@ def p_edit_render(h, d):
             E.recognize(e, S, line, lambda p: prog(p * 0.3))
         line("Собираю видео…")
         dst = E.out_video(e)
+        if d.get("io"):
+            e["io_export"] = True
         E.render(e, dst, S, lambda p: prog(0.3 + p * 0.7), line)
         cap = e.get("caption") or E.caption(e, S)
         with open(dst[:-4] + ".txt", "w", encoding="utf-8") as f:
             f.write(cap)
         return {"video": P.virt(dst), "caption": cap}
     return J.new_job("сборка", eid, fn)
+
+
+@route(POST, "/api/edit/frame")
+def p_edit_frame(h, d):
+    """Точный кадр через настоящую сборку (эффекты, 3D, текст — как в готовом видео)."""
+    e = d.get("edit") or E.load_edit(d["id"])
+    E.normalize(e)
+    dst = os.path.join(P.PREVIEW, f"frame_{e['id']}.jpg")
+    os.makedirs(P.PREVIEW, exist_ok=True)
+    E.render(e, dst, C.load_settings(), frame_at=float(d.get("t", 0)))
+    return {"file": P.virt(dst), "v": time.time()}
+
+
+@route(POST, "/api/profile/apply")
+def p_profile_apply(h, d):
+    from . import profiles as PR
+    S = PR.apply_settings(C.load_settings(), d["id"]); C.save_settings(S)
+    out = {"settings": S}
+    if d.get("edit"):
+        e = PR.apply_edit(E.load_edit(d["edit"]), d["id"]); E.save_edit(e); out["edit"] = e
+    return out
+
+
+@route(POST, "/api/edit/beats")
+def p_edit_beats(h, d):
+    e = E.load_edit(d["id"]); n = E.beat_zooms(e, C.load_settings(), float(d.get("amount", 0.08)))
+    E.save_edit(e); return {"edit": e, "n": n}
+
+
+# ---------------------------------------------------------------- заказчики и загрузка
+@route(GET, "/api/clients")
+def g_clients(h, q):
+    return {"clients": AC.clients(), "keys": AC.keys_public(), "platforms": AC.PLATFORMS}
+
+
+@route(POST, "/api/client/add")
+def p_client_add(h, d):
+    try:
+        c = AC.add_client(d.get("url", ""), bool(d.get("me")))
+    except ValueError as ex:
+        return {"error": str(ex)}, 400
+    return {"client": c}
+
+
+@route(POST, "/api/client/delete")
+def p_client_delete(h, d):
+    AC.delete_client(d["id"]); return {"ok": True}
+
+
+@route(POST, "/api/client/check")
+def p_client_check(h, d):
+    return {"client": AC.check(d["id"])}
+
+
+@route(POST, "/api/client/disconnect")
+def p_client_disconnect(h, d):
+    AC.disconnect(d["id"], d["platform"]); return {"client": AC.check(d["id"])}
+
+
+@route(POST, "/api/client/connect")
+def p_client_connect(h, d):
+    pl, cid = d["platform"], d["id"]
+    try:
+        if pl == "youtube":
+            return AC.yt_start(cid)
+        if pl == "tiktok":
+            return AC.tt_start(cid, d.get("mode", "qr"), PORT[0])
+        if pl == "instagram":
+            return AC.ig_start(cid)
+    except (ValueError, AC.ApiError) as ex:
+        return {"error": str(ex)}, 400
+    return {"error": "нет такой площадки"}, 400
+
+
+@route(GET, "/api/client/pending")
+def g_client_pending(h, q):
+    return AC.pending(q.get("state", ""))
+
+
+@route(POST, "/api/client/code")
+def p_client_code(h, d):
+    try:
+        p = AC.finish_code(d.get("text", ""))
+    except (ValueError, AC.ApiError) as ex:
+        return {"error": str(ex)}, 400
+    return {"ok": True, "client": AC._public(AC.get(p["client"]))}
+
+
+@route(POST, "/api/client/keys")
+def p_client_keys(h, d):
+    return {"keys": AC.set_keys(d["platform"], d.get("values") or {})}
+
+
+@route(GET, "/api/client/history")
+def g_client_history(h, q):
+    return {"history": AC.history(q.get("id"))}
+
+
+@route(POST, "/api/client/upload")
+def p_client_upload(h, d):
+    e = E.load_edit(d["edit"]); vid = E.out_video(e)
+    if not os.path.exists(vid):
+        return {"error": "сначала собери видео (🎬 Экспорт)"}, 400
+    meta = d.get("meta") or {}
+    meta.setdefault("caption", e.get("caption") or E.caption(e, C.load_settings()))
+    cid = d["client"]; targets = d.get("targets") or []
+    c = AC.get(cid)
+    return J.new_job("загрузка", c["name"] if c else cid, lambda line, prog: AC.upload(cid, vid, targets, meta, line, prog))
 
 
 @route(POST, "/api/edit/caption")
@@ -409,6 +592,8 @@ def p_insert_fetch(h, d):
 @route(POST, "/api/open")
 def p_open(h, d):
     folder = {"exports": P.EXPORTS, "media": P.MEDIA, "work": P.WORK, "data": P.DATA}.get(d.get("folder"), P.WORK)
+    if d.get("folder") == "client" and AC.get(d.get("id") or ""):
+        folder = AC.folder(AC.get(d["id"]))
     PUB.open_folder(folder); return {"ok": True}
 
 
@@ -498,6 +683,32 @@ def p_focus(h, d):
     return {"ok": True}
 
 
+CALLBACK_PAGE = """<!doctype html><meta charset=utf-8><title>Cutfox</title><body style="background:#120c1c;color:#fff;font:18px system-ui;display:grid;place-items:center;height:100vh;margin:0">
+<div style="text-align:center"><div style="font-size:54px">{icon}</div><h2>{title}</h2><p style="opacity:.8">{text}</p></div>"""
+
+
+def callback(h, q):
+    if q.get("error"):
+        body = CALLBACK_PAGE.format(icon="✗", title="Доступ не выдан", text=html_escape(q.get("error_description") or q["error"]))
+    else:
+        try:
+            AC.finish_code("http://x/?" + urllib.parse.urlencode({k: v for k, v in q.items() if k in ("code", "state")}))
+            body = CALLBACK_PAGE.format(icon="✓", title="Готово!", text="Доступ выдан. Окно можно закрыть и вернуться в Cutfox.")
+        except Exception as ex:
+            body = CALLBACK_PAGE.format(icon="✗", title="Не получилось", text=html_escape(str(ex)))
+    b = body.encode("utf-8")
+    h.send_response(200); h.send_header("Content-Type", "text/html; charset=utf-8"); h.send_header("Content-Length", str(len(b)))
+    h.end_headers(); h.wfile.write(b)
+
+
+def html_escape(s):
+    import html as _h
+    return _h.escape(str(s))
+
+
+PORT = [0]
+
+
 # ---------------------------------------------------------------- HTTP
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -520,10 +731,19 @@ class H(BaseHTTPRequestHandler):
         else:
             self.send_json(res)
 
+    def host_ok(self):
+        """Защита от DNS-rebinding: отвечаем только на наш собственный адрес."""
+        host = (self.headers.get("Host") or "").lower()
+        return host in (f"127.0.0.1:{PORT[0]}", f"localhost:{PORT[0]}")
+
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
+        if not self.host_ok():
+            return self.send_json({"error": "чужой адрес"}, 403)
         try:
+            if u.path.rstrip("/") == "/callback":
+                return callback(self, q)
             if u.path in GET:
                 return self.reply(GET[u.path](self, q))
             if u.path.startswith("/api/hls/"):
@@ -548,6 +768,9 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
+        # чужая страница в браузере не может послать этот заголовок без разрешения (CORS) — защита от подделки запросов
+        if not self.host_ok() or self.headers.get("X-Cutfox") != "1":
+            return self.send_json({"error": "запрос не из Cutfox"}, 403)
         try:
             if u.path in ("/api/upload", "/api/insert/upload"):
                 name = os.path.basename(q["name"])
@@ -679,6 +902,7 @@ class H(BaseHTTPRequestHandler):
 
 def start(port):
     P.ensure()
+    PORT[0] = port
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()

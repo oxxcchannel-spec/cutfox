@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Cutfox — ядро: настройки, анализ исходников (громкость, речь), субтитры ASS, общие помощники."""
-import json, os, re, shutil, subprocess, sys, tempfile, time, math, wave, array, warnings
+import json, os, re, shutil, subprocess, tempfile, wave, warnings
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
 warnings.filterwarnings("ignore")
@@ -21,7 +21,8 @@ NOWIN = dict({"creationflags": 0x08000000} if os.name == "nt" else {}, stdin=sub
 UTF8_ENV = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
 
 DEFAULTS = {
-    "общее": {"язык": "ru", "канал": "", "платформа": "twitch", "папка": "", "первый_запуск": True, "проверять_обновления": True},
+    "общее": {"язык": "ru", "канал": "", "платформа": "twitch", "папка": "", "первый_запуск": True, "проверять_обновления": True,
+              "формат": "9:16", "профиль": "игры"},
     "раскладка": {"игра": {"x": 0.236, "y": 0.0, "w": 0.528, "h": 1.0},
                   "аватар": {"x": 0.793, "y": 0.546, "w": 0.207, "h": 0.454},
                   "высота_игры": 1150, "высота_аватара": 730, "размытие_фона": 24, "затемнение_фона": 0.18,
@@ -36,7 +37,8 @@ DEFAULTS = {
                  "сдвиг_от_шва": 0, "анимация": True},
     "звук": {"выровнять_громкость": True, "музыка_тише_под_голос": True},
     "подпись": {"шаблон": "{фраза}\n\n{хештеги}"},
-    "видео": {"пресет": "veryfast", "качество_crf": 20, "кодер": "авто", "скорость": "быстро"},
+    "видео": {"пресет": "veryfast", "качество_crf": 20, "кодер": "авто", "скорость": "быстро", "декодер": "авто", "прокси": True},
+    "клавиши": {},
     "оформление": {"водяной_знак": False, "ник": "", "значок": "res/assets/live_icon.png", "где": "слева сверху",
                    "размер_значка": 64, "размер_ника": 44, "прозрачность": 0.85, "прогресс": True, "прогресс_где": "снизу",
                    "цвет_прогресса": "#8A2BE2", "высота_прогресса": 10},
@@ -251,16 +253,19 @@ def frame_jpeg(src, t):
 
 
 def wav_rms(path, hop=0.05):
+    """Громкость (RMS) кусками по hop секунд. numpy — в сотни раз быстрее цикла по сэмплам."""
+    import numpy as np
     with wave.open(path) as w:
         sr = w.getframerate()
-        data = array.array("h", w.readframes(w.getnframes()))
-    step = int(sr * hop)
+        data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    step = max(1, int(sr * hop))
+    n = len(data) // step
     out = []
-    for i in range(0, len(data), step):
-        chunk = data[i:i + step]
-        if not chunk:
-            break
-        out.append(math.sqrt(sum(x * x for x in chunk) / len(chunk)) / 32768.0)
+    if n:
+        out = np.sqrt((data[:n * step].reshape(n, step) ** 2).mean(axis=1)).tolist()
+    if len(data) > n * step:
+        tail = data[n * step:]
+        out.append(float(np.sqrt((tail ** 2).mean())))
     return out, hop
 
 
@@ -492,50 +497,7 @@ def remap(t, spans):
 
 
 # ---------------------------------------------------------------- зумы
-def zoom_marks(words, S):
-    """Слова с зумом/тряской: ручные отметки (z / sh = true/false) важнее автоматики."""
-    Z = S["зумы"]
-    k = float(Z["чувствительность"]); gap = float(Z["не_чаще_раз_в_сек"])
-    auto = []
-    if Z["включить"]:
-        cand = sorted((w for w in words if w.get("z") is None and (w.get("l", 0) > k or w["w"].endswith("!"))),
-                      key=lambda w: -w.get("l", 0))
-        used = [w["s"] for w in words if w.get("z") is True]
-        for w in cand:
-            if any(abs(w["s"] - u) < gap for u in used):
-                continue
-            used.append(w["s"]); auto.append(w)
-    zooms = [w for w in words if w.get("z") is True] + auto
-    zooms.sort(key=lambda w: w["s"])
-    shakes = [w for w in words if w.get("sh") is True]
-    if Z["включить"]:
-        rest = sorted((w for w in auto if w.get("sh") is None and w.get("l", 0) > k * 1.4), key=lambda w: -w.get("l", 0))
-        shakes += rest[:max(0, int(Z["тряска_макс"]) - len(shakes))]
-    return zooms, shakes
 
-
-def zoom_expr(zooms, total, spans, S):
-    Z = S["зумы"]
-    parts = [f"{float(Z['плавный_наезд'])}*t/{max(total, 0.1):.3f}"]
-    amp = float(Z["сила"])
-    for w in zooms:
-        s, e = remap(w["s"], spans), remap(w["e"] + 0.5, spans)
-        if e <= 0 or s >= total:
-            continue
-        parts.append(f"{amp}*min(clip((t-{s:.3f})/0.12,0,1),clip(({e + 0.3:.3f}-t)/0.3,0,1))")
-    return "(1+" + "+".join(parts) + ")"
-
-
-def shake_expr(shakes, spans, axis, S):
-    if not shakes:
-        return "0"
-    f = 47 if axis == "x" else 39
-    A = float(S["зумы"]["сила_тряски"])
-    parts = []
-    for w in shakes:
-        a = remap(w["s"], spans); b = a + 0.35
-        parts.append(f"between(t,{a:.3f},{b:.3f})*{A}*sin(t*{f})*clip(({b:.3f}-t)/0.35,0,1)")
-    return "(" + "+".join(parts) + ")"
 
 
 # ---------------------------------------------------------------- субтитры
@@ -573,9 +535,11 @@ def ass_color(hexrgb):
     return f"&H00{h[4:6]}{h[2:4]}{h[0:2]}".upper()
 
 
-def build_ass(words, spans, path, S, extra_events=None):
-    T = S["субтитры"]
-    y = int(S["раскладка"]["высота_игры"]) + int(T["сдвиг_от_шва"])
+def build_ass(words, spans, path, S, extra_events=None, W=1080, H=1920, y=None, style=None):
+    T = dict(S["субтитры"], **(style or {}))
+    if y is None:
+        y = int(S["раскладка"]["высота_игры"]) + int(T["сдвиг_от_шва"])
+    cx = W // 2
     lo, hi = spans[0][0], spans[-1][1]
     ws = []
     for w in words:
@@ -587,8 +551,8 @@ def build_ass(words, spans, path, S, extra_events=None):
     size = int(T["размер"]); white = ass_color(T["цвет"]); hl = ass_color(T["цвет_слова"])
     head = f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: 1080
-PlayResY: 1920
+PlayResX: {W}
+PlayResY: {H}
 WrapStyle: 2
 ScaledBorderAndShadow: yes
 
@@ -611,7 +575,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 continue
             col = hl if (w.get("l", 0) > sens or w["raw"].endswith("!") or len(w["t"]) >= 7) else white
             pop = r"\fscx60\fscy60\t(0,80,\fscx112\fscy112)\t(80,140,\fscx100\fscy100)" if T["анимация"] else ""
-            lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Sub,,0,0,0,,{{\\pos(540,{y})\\fs{big}\\c{col}&{pop}}}{w['t']}")
+            lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Sub,,0,0,0,,{{\\pos({cx},{y})\\fs{big}\\c{col}&{pop}}}{w['t']}")
     elif T["включить"]:
         cs = chunks(ws, S)
         for ci, c in enumerate(cs):
@@ -630,7 +594,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     d = max(0.05, wend - w["s"])
                     parts.append(f"{{\\kf{int(round(d * 100))}}}{w['t']}" + (" " if wi + 1 < len(c) else ""))
                     t = w["s"] + d
-                lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{{\\pos(540,{y})\\1c{hl}&\\2c{white}&}}{pop0}{''.join(parts)}")
+                lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{{\\pos({cx},{y})\\1c{hl}&\\2c{white}&}}{pop0}{''.join(parts)}")
                 continue
             for wi, w in enumerate(c):
                 a = start if wi == 0 else w["s"]
@@ -639,9 +603,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     continue
                 txt = " ".join((r"{\c" + hl + "&}" + x["t"] + r"{\c" + white + "&}") if j == wi else x["t"] for j, x in enumerate(c))
                 pop = pop0 if wi == 0 else ""
-                lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Sub,,0,0,0,,{{\\pos(540,{y})}}{pop}{txt}")
-    for (a, b, st, txt) in extra_events or []:
-        lines.append(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},{st},,0,0,0,,{txt}")
+                lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Sub,,0,0,0,,{{\\pos({cx},{y})}}{pop}{txt}")
+    for ev in extra_events or []:
+        a, b, st, txt = ev[:4]
+        layer = ev[4] if len(ev) > 4 else 1
+        lines.append(f"Dialogue: {layer},{ass_time(a)},{ass_time(b)},{st},,0,0,0,,{txt}")
     with open(path, "w", encoding="utf-8") as f:
         f.write(head + "\n".join(lines) + "\n")
 
@@ -659,202 +625,9 @@ def make_caption(pr, S):
     return S["подпись"]["шаблон"].replace("{фраза}", first or name).replace("{хештеги}", tags).strip() + "\n"
 
 
-# ---------------------------------------------------------------- сборка
-def render(src, pr, dst, S=None, preview=None, on_progress=None, on_line=log):
-    """preview = (начало_сек, длина_сек) в исходнике → быстрый маленький ролик 540x960."""
-    S = S or load_settings()
-    info = pr["info"]
-    trim = list(pr.get("trim") or [0, info["dur"]])
-    if preview:
-        a = max(trim[0], preview[0]); b = min(trim[1], a + preview[1])
-        trim = [a, b] if b - a > 0.3 else [preview[0], min(info["dur"], preview[0] + preview[1])]
-    words = pr["words"]
-    spans = keep_spans(pr, trim, S)
-    total = sum(b - a for a, b in spans)
-    zooms, shakes = zoom_marks(words, S)
-    L = S["раскладка"]
-    g, av = L["игра"], L["аватар"]
-    TOP = int(L["высота_игры"]); BOT = 1920 - TOP; AVH = min(BOT, int(L["высота_аватара"]))
-    sel = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in spans)
-    Zx = zoom_expr(zooms, total, spans, S)
-    SX, SY = shake_expr(shakes, spans, "x", S), shake_expr(shakes, spans, "y", S)
-    def crop(r):
-        return f"crop=trunc(iw*{r['w']}/2)*2:trunc(ih*{r['h']}/2)*2:iw*{r['x']}:ih*{r['y']}"
-    fps = min(60, round(info["fps"])) if not preview else min(30, round(info["fps"]))
-    seam = f",drawbox=x=0:y={TOP - 3}:w=1080:h=6:color=0x{L['цвет_полоски'].lstrip('#')}@0.9:t=fill" if L["полоска"] else ""
-    tail = ",scale=540:960" if preview else ""
-    fc = [
-        f"[0:v]select='{sel}',setpts=N/FRAME_RATE/TB,fps={fps},split=3[v1][v2][v3]",
-        f"[v1]{crop(g)},scale=1080:{TOP}:force_original_aspect_ratio=increase,crop=1080:{TOP},"
-        f"scale=w='trunc(1080*{Zx}/2)*2':h='trunc({TOP}*{Zx}/2)*2':eval=frame,"
-        f"crop=1080:{TOP}:'(iw-1080)/2+{SX}':'(ih-{TOP})/2+{SY}'[game]",
-        f"[v2]scale=1080:-2,crop=1080:'min(ih,{BOT})',scale=1080:{BOT},boxblur={int(L['размытие_фона'])}:2,"
-        f"eq=brightness=-{float(L['затемнение_фона'])}:saturation=1.2[bg]",
-        f"[v3]{crop(av)},scale=-2:{AVH}[ava]",
-        f"[bg][ava]overlay=(W-w)/2:H-h[bottom]",
-        f"[game][bottom]vstack{seam}[base0]",
-    ]
-    # ---- вставки: картинки/GIF/видео поверх, звуки, музыка
-    extra_in, amix, ducks = [], [], []
-    nb = 0
-    k = 0
-    for ins in pr.get("inserts") or []:
-        path = P.resolve(ins["file"])
-        if not os.path.exists(path):
-            continue
-        kind = ins["kind"]
-        if kind == "music":
-            k += 1
-            extra_in += ["-stream_loop", "-1", "-i", path]
-            fo = max(0.0, total - 1.5)
-            amix.append(f"[{k}:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,volume={float(ins.get('vol', 0.15)):.3f},"
-                        f"afade=t=in:d=0.8,afade=t=out:st={fo:.3f}:d=1.5,aresample=48000,aformat=channel_layouts=stereo[mx{k}]")
-            continue
-        t = float(ins["t"])
-        if t < trim[0] - 0.01 or t > trim[1]:
-            continue
-        T = remap(t, spans)
-        D = min(float(ins.get("dur") or 2), total - T)
-        if D <= 0.05:
-            continue
-        k += 1
-        ext = os.path.splitext(path)[1].lower()
-        if kind == "image":
-            if ext == ".gif":
-                extra_in += ["-ignore_loop", "0", "-t", f"{D:.3f}", "-i", path]
-            else:
-                extra_in += ["-loop", "1", "-framerate", "30", "-t", f"{D:.3f}", "-i", path]
-        elif kind in ("video",):
-            extra_in += ["-t", f"{D:.3f}", "-i", path]
-        else:  # sound
-            extra_in += ["-t", f"{D:.3f}", "-i", path]
-        if kind in ("image", "video"):
-            full = ins.get("mode") == "full"
-            if full:
-                sc = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black@1"
-                pos = "x=0:y=0"
-            else:
-                sc = f"scale={int(ins.get('w', 600)) // 2 * 2}:-2"
-                pos = f"x={int(ins.get('x', 540))}-w/2:y={int(ins.get('y', TOP // 2))}-h/2"
-            fade = f",fade=t=in:st=0:d=0.12:alpha=1,fade=t=out:st={max(0, D - 0.15):.3f}:d=0.15:alpha=1" if not full else ""
-            if full:
-                fc.append(f"[{k}:v]fps=30,split[fa{k}][fb{k}];[fa{k}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-                          f"boxblur=30:2,eq=brightness=-0.25[fbg{k}];[fb{k}]scale=1080:-2[ffg{k}];[fbg{k}][ffg{k}]overlay=(W-w)/2:(H-h)/2,"
-                          f"format=rgba,setpts=PTS-STARTPTS+{T:.3f}/TB[o{k}]")
-            else:
-                fc.append(f"[{k}:v]fps=30,{sc},format=rgba{fade},setpts=PTS-STARTPTS+{T:.3f}/TB[o{k}]")
-            fc.append(f"[base{nb}][o{k}]overlay={pos}:enable='between(t,{T:.3f},{T + D:.3f})':eof_action=pass[base{nb + 1}]")
-            nb += 1
-        has_a = kind == "sound" or (kind == "video" and ins.get("audio") and ins.get("sound", True))
-        if has_a:
-            ms = int(T * 1000)
-            amix.append(f"[{k}:a]atrim=0:{D:.3f},asetpts=PTS-STARTPTS,volume={float(ins.get('vol', 1.0)):.3f},"
-                        f"aresample=48000,aformat=channel_layouts=stereo,adelay={ms}|{ms}[mx{k}]")
-            if ins.get("duck", kind == "video"):
-                ducks.append((T, T + D))
-    fc.append(f"[base{nb}]ass=subs.ass:fontsdir=fonts{tail},format=yuv420p[vout]")
-    maps = ["-map", "[vout]"]
-    if info["audio"] or amix:
-        norm = ",loudnorm=I=-14:TP=-1.5:LRA=11" if S["звук"]["выровнять_громкость"] and not preview else ""
-        if info["audio"]:
-            duck = ""
-            if ducks:
-                cond = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in ducks)
-                duck = f",volume='if({cond},0.25,1)':eval=frame"
-            fc.append(f"[0:a]aselect='{sel}',asetpts=N/SR/TB{duck},aresample=48000,aformat=channel_layouts=stereo[am]")
-        else:
-            k += 1
-            extra_in += ["-f", "lavfi", "-t", f"{total:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
-            fc.append(f"[{k}:a]anull[am]")
-        if amix:
-            fc += amix
-            labels = "[am]" + "".join(re.findall(r"\[(mx\d+)\]$", x)[0].join("[]") for x in amix)
-            fc.append(f"{labels}amix=inputs={len(amix) + 1}:normalize=0:duration=first:dropout_transition=0{norm}[aout]")
-        else:
-            fc.append(f"[am]anull{norm}[aout]")
-        maps += ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k"]
-    tmp = tempfile.mkdtemp(prefix="aurora_")
-    try:
-        os.makedirs(os.path.join(tmp, "fonts"))
-        copy_fonts(os.path.join(tmp, "fonts"))
-        build_ass(words, spans, os.path.join(tmp, "subs.ass"), S)
-        with open(os.path.join(tmp, "graph.txt"), "w", encoding="utf-8") as f:
-            f.write(";\n".join(fc))
-        V = S["видео"]
-        enc = ["-preset", "ultrafast", "-crf", "26"] if preview else ["-preset", V["пресет"], "-crf", str(V["качество_crf"])]
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        part = dst + ".part.mp4"
-        cmd = [FFMPEG, "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", src] + extra_in + [
-               fc_script(), "graph.txt"] + maps + ["-c:v", "libx264"] + enc + [
-               "-profile:v", "high", "-movflags", "+faststart", part]
-        p = popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                  encoding="utf-8", errors="replace")
-        for line in p.stdout:
-            if line.startswith("out_time_us=") and on_progress:
-                try:
-                    on_progress(min(1.0, int(line.split("=")[1]) / 1e6 / max(total, 0.1)))
-                except ValueError:
-                    pass
-        err = p.stderr.read()
-        p.wait()
-        if p.returncode != 0:
-            raise RuntimeError("ffmpeg: " + err.strip()[-600:])
-        os.replace(part, dst)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    return {"cut": round((trim[1] - trim[0]) - total, 2), "len": round(total, 2), "zooms": len(zooms), "shakes": len(shakes)}
-
-
-def out_paths(src):
-    name = os.path.splitext(os.path.basename(src))[0]
-    return os.path.join(OUT_DIR, name + " — TikTok.mp4"), os.path.join(OUT_DIR, name + " — подпись.txt")
-
-
 def ensure_project(src, S, on_line=log, recognize=True):
     pr = load_project(src)
     if not pr or abs(pr.get("mtime", 0) - os.path.getmtime(src)) > 1 or "rms" not in pr:
         pr = analyze(src, S, on_line, recognize=recognize)
     return pr
 
-
-def full(src, S=None, on_line=log, on_progress=None):
-    S = S or load_settings()
-    pr = ensure_project(src, S, on_line, recognize=S["субтитры"]["включить"])
-    if S["субтитры"]["включить"] and not (pr.get("recognized") or pr.get("words")):
-        pr = analyze(src, S, on_line, recognize=True)
-    vid, cap = out_paths(src)
-    on_line("Собираю видео…")
-    st = render(src, pr, vid, S, on_progress=on_progress, on_line=on_line)
-    text = pr.get("caption") or make_caption(pr, S)
-    with open(cap, "w", encoding="utf-8") as f:
-        f.write(text)
-    on_line(f"Готово: {st['len']:.1f} с, вырезано {st['cut']:.1f} с тишины, зумов {st['zooms']}")
-    return text
-
-
-def main():
-    os.makedirs(IN_DIR, exist_ok=True); os.makedirs(OUT_DIR, exist_ok=True)
-    dropped = [f for f in sys.argv[1:] if os.path.isfile(f) and f.lower().endswith(VIDEO_EXT)]
-    if not dropped:
-        download_links_file()
-    files = dropped or [os.path.join(IN_DIR, f) for f in sorted(os.listdir(IN_DIR)) if f.lower().endswith(VIDEO_EXT)]
-    if not files:
-        log("Нет клипов. Положи .mp4 в папку «входящие» или вставь ссылки в «ссылки.txt».")
-        return
-    last = None
-    for f in files:
-        log("\n🎬", os.path.basename(f))
-        try:
-            last = full(f)
-            if not dropped:
-                os.makedirs(DONE_DIR, exist_ok=True)
-                shutil.move(f, os.path.join(DONE_DIR, os.path.basename(f)))
-        except Exception as e:
-            log("❌ Ошибка:", e)
-    if last and os.name == "nt":
-        subprocess.run(["clip"], input=b"\xff\xfe" + last.encode("utf-16le"), check=False)
-        log("\n📋 Подпись последнего клипа скопирована — вставь её в TikTok (Ctrl+V).")
-
-
-if __name__ == "__main__":
-    main()

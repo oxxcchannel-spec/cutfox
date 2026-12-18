@@ -4,3 +4,4 @@ numpy
 fonttools
 pillow
 hf_xet
+qrcode>=7.4

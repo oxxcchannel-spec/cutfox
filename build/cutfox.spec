@@ -27,7 +27,7 @@ SKIP_STD = {"tkinter", "turtle", "turtledemo", "idlelib", "test", "lib2to3", "en
 std = [m for m in sorted(sys.stdlib_module_names) if not m.startswith("_") and m not in SKIP_STD]
 
 datas, binaries, hidden = [], [], sorted(code_imports()) + std + ["multiprocessing", "encodings"]
-for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "webview", "numpy", "fontTools", "huggingface_hub"):
+for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "webview", "numpy", "fontTools", "huggingface_hub", "qrcode", "PIL"):
     try:
         d, b, h = collect_all(pkg)
         datas += d; binaries += b; hidden += h

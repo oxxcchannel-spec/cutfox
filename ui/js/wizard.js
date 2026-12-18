@@ -5,15 +5,15 @@ async function checkFirst() {
 }
 async function openWizard(f) {
 	f = f || await api("/api/first");
-	const W = { step: 0, lang: S.общее.язык || "ru", channel: S.общее.канал || "", type: "аватар", model: f.models && f.models.some(m => /turbo/.test(m)) ? "large-v3-turbo" : "small", font: f.mcfont ? "Minecraft Pixel" : "Montserrat ExtraBold", migrate: !!f.old, mc: false, tags: "#shorts #twitch #стрим #рекомендации" };
+	const W = { step: 0, lang: S.общее.язык || "ru", channel: S.общее.канал || "", profile: S.общее.профиль || "игры", model: f.models && f.models.some(m => /turbo/.test(m)) ? "large-v3-turbo" : "small", font: f.mcfont ? "Minecraft Pixel" : "Montserrat ExtraBold", migrate: !!f.old, mc: false, tags: "#shorts #twitch #стрим #рекомендации" };
 	const md = $("#modal"); md.classList.add("on");
 	const steps = [
 		() => `<h2 class="mc">Привет! Это Cutfox 🦊</h2><p class="hint">Программа превращает стримы и длинные видео в вертикальные шортсы для TikTok, YouTube Shorts и Reels. Настроим всё за минуту.</p>
 			<div class="f"><label>Язык / Language</label><div class="kinds"><div class="kind ${W.lang === "ru" ? "on" : ""}" data-l="ru">Русский</div><div class="kind ${W.lang === "en" ? "on" : ""}" data-l="en">English</div></div></div>`,
 		() => `<h2 class="mc">Твой канал</h2><div class="f"><label>Ник или ссылка на канал (Twitch / YouTube)</label><input type="text" id="wCh" value="${esc(W.channel)}" placeholder="например, finioxx"></div>
 			<p class="hint">Ник появится на видео (можно выключить), а для Twitch — пригодится для поиска лучших моментов по чату.</p>`,
-		() => `<h2 class="mc">Что у тебя на стриме?</h2><div class="pgrid wide">${[["аватар", "🧸", "Аватар / VTuber"], ["вебка", "📷", "Вебка"], ["без камеры", "🎮", "Только игра"], ["подкаст", "🎙", "Говорящая голова"]].map(([k, i, n]) => `<div class="pbtn ${W.type === k ? "on" : ""}" data-t="${k}"><b>${i}</b>${n}</div>`).join("")}</div>
-			<p class="hint">От этого зависит раскладка по умолчанию. Где именно камера и игра на кадре — покажешь в «Раскладке», когда откроешь первый клип.</p>`,
+		() => `<h2 class="mc">Что ты монтируешь?</h2><div class="plist">${Object.entries(PROFILES).map(([id, p]) => `<div class="prof ${W.profile === id ? "on" : ""}" data-prof="${id}"><b>${esc(p.name)}</b><span>${esc(p.desc)}</span></div>`).join("")}</div>
+			<p class="hint">Это стартовый шаблон: раскладка, субтитры, зумы. Где на кадре контент и камера — покажешь в «Раскладке». Поменять шаблон можно в любой момент (слева «🧩 Шаблоны»).</p>`,
 		() => `<h2 class="mc">Субтитры</h2><div class="f"><label>Распознавание речи</label><div class="kinds">
 			<div class="kind ${W.model === "small" ? "on" : ""}" data-m="small">Быстро (~480 МБ)</div><div class="kind ${W.model === "large-v3-turbo" ? "on" : ""}" data-m="large-v3-turbo">Точнее (~1.6 ГБ)</div></div>
 			<p class="hint">Модель скачается один раз при первых субтитрах.</p></div>
@@ -27,7 +27,7 @@ async function openWizard(f) {
 		$("#modalBody").innerHTML = `<div class="wiz"><div class="wdots">${steps.map((_, i) => `<i class="${i === W.step ? "on" : ""}"></i>`).join("")}</div>${steps[W.step]()}
 			<div class="row" style="margin-top:18px"><button class="btn" id="wBack" ${W.step ? "" : "style='visibility:hidden'"}>← Назад</button><div class="sp" style="flex:1"></div><button class="btn main" id="wNext">${W.step === steps.length - 1 ? "Готово ✓" : "Дальше →"}</button></div></div>`;
 		$$("#modalBody [data-l]").forEach(e => e.onclick = () => { W.lang = e.dataset.l; draw(); });
-		$$("#modalBody [data-t]").forEach(e => e.onclick = () => { W.type = e.dataset.t; draw(); });
+		$$("#modalBody [data-prof]").forEach(e => e.onclick = () => { W.profile = e.dataset.prof; draw(); });
 		$$("#modalBody [data-m]").forEach(e => e.onclick = () => { W.model = e.dataset.m; draw(); });
 		bindFontGrid($("#wFonts"), fam => { W.font = fam; });
 		const keep = () => { if ($("#wCh")) W.channel = $("#wCh").value.trim(); if ($("#wTags")) W.tags = $("#wTags").value; if ($("#wMc")) W.mc = $("#wMc").checked; if ($("#wMig")) W.migrate = $("#wMig").checked; };
@@ -37,10 +37,10 @@ async function openWizard(f) {
 			keep();
 			if (W.step < steps.length - 1) { W.step++; return draw(); }
 			const nick = W.channel.replace(/^https?:\/\/(www\.)?(twitch\.tv|youtube\.com)\/(@)?/i, "").replace(/\/.*$/, "");
-			const lay = { "аватар": "разделить", "вебка": "разделить", "без камеры": "игра", "подкаст": "аватар" }[W.type];
 			const settings = { общее: { язык: W.lang, канал: nick }, распознавание: { модель: W.model, язык: W.lang === "en" ? "en" : "ru" },
-				субтитры: { шрифт: W.mc ? "Minecraft Pixel" : W.font }, оформление: { ник: nick, водяной_знак: !!nick }, раскладка: { по_умолчанию: lay } };
+				субтитры: { шрифт: W.mc ? "Minecraft Pixel" : W.font }, оформление: { ник: nick, водяной_знак: !!nick } };
 			await api("/api/first/done", { settings, hashtags: W.tags });
+			await api("/api/profile/apply", { id: W.profile });
 			if (W.migrate) startJob(await api("/api/migrate", {}));
 			if (W.mc) startJob(await api("/api/mcfont", {}));
 			md.classList.remove("on"); $("#modalBody").innerHTML = "";
