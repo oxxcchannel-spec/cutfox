@@ -63,19 +63,15 @@ function tlMount(box) {
 		<span class="tools">${[["select", "▸", "Выделение (V)"], ["razor", "✂", "Лезвие (C) — клик режет, Shift — все дорожки"], ["track", "⇥", "Выделить всё дальше (A)"], ["slip", "⇔", "Сдвиг содержимого куска (Y)"], ["hand", "✋", "Рука (H)"]]
 			.map(([t, i, n]) => `<button class="btn tool ${TL.tool === t ? "on" : ""}" data-tool="${t}" title="${n}">${i}</button>`).join("")}</span>
 		<span class="sep"></span>
-		<button class="btn ${snapOn ? "on" : ""}" id="bSnap" title="Привязка к краям, курсору, маркерам (S)">🧲 Привязка</button>
-		<button class="btn ${magnet ? "on" : ""}" id="bMag" title="Магнит: V1 всегда встык, удаление сдвигает остальное (G)">⧓ Магнит</button>
+		<button class="btn ico ${snapOn ? "on" : ""}" id="bSnap" title="Привязка к краям, курсору, маркерам (S)">🧲</button>
+		<button class="btn ico ${magnet ? "on" : ""}" id="bMag" title="Магнит: V1 всегда встык, удаление сдвигает остальное (G)">⧓</button>
 		<span class="sep"></span>
-		<button class="btn" id="bSplit" title="Разрезать в точке курсора (Ctrl+K)">✂ Разрезать</button>
-		<button class="btn" id="bFrz" title="Стоп-кадр (F)">❄</button>
-		<button class="btn" id="bMark" title="Маркер (M)">◆ Маркер</button>
-		<button class="btn" id="bIn" title="In (I)">⟦</button><button class="btn" id="bOut" title="Out (O)">⟧</button>
-		<select id="bSpeed" title="Скорость выбранных кусков"><option value="">скорость</option>${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map(v => `<option value="${v}">${v}×</option>`).join("")}</select>
+		<button class="btn ico" id="bSplit" title="Разрезать в точке курсора (Ctrl+K)">✂</button>
+		<button class="btn ico" id="bFrz" title="Стоп-кадр (F)">❄</button>
+		<button class="btn ico" id="bMark" title="Маркер (M)">◆</button>
 		<span class="sep"></span>
-		<button class="btn" id="bSil" title="Разрезать по тишине и удалить паузы">🔇 Тишина</button>
-		<button class="btn" id="bZoomA" title="Зумы на громкие места">🔍 Зумы</button>
-		<button class="btn" id="bBeat" title="Зумы в такт музыке">🥁 В такт</button>
 		<button class="btn main" id="recBtn" title="Распознать речь в кусках на таймлайне">🧠 Субтитры</button>
+		<button class="btn" id="bMore" title="Ещё: тишина, авто-зумы, в такт, In/Out, скорость">⋯ Ещё</button>
 		<div class="sp"></div>
 		<button class="btn" id="zOut" title="Отдалить (−)">−</button><input type="range" id="zRange" min="0" max="1000" title="Масштаб"><button class="btn" id="zIn" title="Приблизить (=)">＋</button><button class="btn" id="zFit" title="Всё на экране (\\)">⤢</button>
 	</div><div id="tlbox"><canvas id="tlc"></canvas></div>`;
@@ -84,11 +80,13 @@ function tlMount(box) {
 	$("#bSnap").onclick = () => { snapOn = !snapOn; $("#bSnap").classList.toggle("on", snapOn); };
 	$("#bMag").onclick = toggleMagnet;
 	$("#bSplit").onclick = () => splitAt(P.t, false); $("#bFrz").onclick = freezeHere; $("#bMark").onclick = addMark;
-	$("#bIn").onclick = () => setIO(0); $("#bOut").onclick = () => setIO(1);
-	$("#bSpeed").onchange = () => { const v = +$("#bSpeed").value; $("#bSpeed").value = ""; if (v) setSpeed(v); };
-	$("#bSil").onclick = async () => { pause(); await saveNow(); startJob(await api("/api/edit/auto", { id: ED.id, what: "silence" })); };
-	$("#bZoomA").onclick = async () => { pause(); await saveNow(); startJob(await api("/api/edit/auto", { id: ED.id, what: "zooms" })); };
-	$("#bBeat").onclick = async () => { if (!ED.inserts.some(x => x.kind === "music")) return toast("Сначала добавь музыку (вкладка 🎵)"); await saveNow(); const r = await api("/api/edit/beats", { id: ED.id }); pushHist(); ED = r.edit; afterChange(false); toast(`Зумов в такт: ${r.n}`); };
+	const sil = async () => { pause(); await saveNow(); startJob(await api("/api/edit/auto", { id: ED.id, what: "silence" })); };
+	const zz = async () => { pause(); await saveNow(); startJob(await api("/api/edit/auto", { id: ED.id, what: "zooms" })); };
+	const beat = async () => { if (!ED.inserts.some(x => x.kind === "music")) return toast("Сначала добавь музыку (слева «🎵 Аудио»)"); await saveNow(); const r = await api("/api/edit/beats", { id: ED.id }); pushHist(); ED = r.edit; afterChange(false); toast(`Зумов в такт: ${r.n}`); };
+	$("#bMore").onclick = e => { const r = e.target.getBoundingClientRect(); openCtx(r.left, r.bottom + 4, [
+		{ label: "🔇 Убрать паузы (тишину)", fn: sil }, { label: "🔍 Зумы на громкие места", fn: zz }, { label: "🥁 Зумы в такт музыке", fn: beat }, "-",
+		{ label: "⟦ Начало экспорта здесь (I)", fn: () => setIO(0) }, { label: "⟧ Конец экспорта здесь (O)", fn: () => setIO(1) }, "-",
+		...[0.5, 1, 1.5, 2].map(v => ({ label: `⏩ Скорость выбранных ${v}×`, fn: () => setSpeed(v) }))]); };
 	$("#recBtn").onclick = async () => { await saveNow(); startJob(await api("/api/edit/recognize", { id: ED.id })); toast("Распознаю речь в кусках на таймлайне…"); };
 	$("#zOut").onclick = () => setZoom(pxps / 1.4); $("#zIn").onclick = () => setZoom(pxps * 1.4); $("#zFit").onclick = zoomFit;
 	$("#zRange").oninput = e => setZoom(Math.exp(Math.log(4) + (+e.target.value / 1000) * (Math.log(900) - Math.log(4))));

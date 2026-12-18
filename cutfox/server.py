@@ -206,6 +206,14 @@ def g_source(h, q):
     return source_payload(q["src"])
 
 
+@route(POST, "/api/insert/preview")
+def p_insert_preview(h, d):
+    try:
+        return {"url": SR.preview_url(d["item"])}
+    except Exception as ex:
+        return {"error": str(ex)}, 400
+
+
 @route(GET, "/api/peaks")
 def g_peaks(h, q):
     try:
@@ -273,26 +281,86 @@ def p_link(h, d):
     return J.new_job("ссылка", url, lambda line, prog: os.path.basename(C.download_link(url, line) or ""))
 
 
+def _channel_login(url):
+    """twitch.tv/ник или twitch.tv/ник/videos — ссылка на канал, а не на запись."""
+    m = re.match(r"(?:https?://)?(?:www\.|m\.)?twitch\.tv/([A-Za-z0-9_]{2,25})/?(?:videos/?)?(?:[?#].*)?$", url.strip())
+    if m and m.group(1).lower() not in ("videos", "directory", "p", "settings", "search"):
+        return m.group(1).lower()
+    return None
+
+
+def _stream_err(ex):
+    t = str(ex)
+    if "subscriber" in t.lower() or "only available" in t.lower():
+        return "Эта запись только для подписчиков канала — открыть её нельзя"
+    if "does not exist" in t.lower() or "404" in t:
+        return "Запись не найдена — возможно, её удалили или ссылка неправильная"
+    if "offline" in t.lower():
+        return "Канал сейчас не в эфире. Вставь ссылку на запись (twitch.tv/videos/…) или на сам канал — покажу его записи"
+    return t
+
+
+@route(POST, "/api/stream/list")
+def p_stream_list(h, d):
+    """Последние записи канала Twitch (для ссылки на канал)."""
+    login = _channel_login(d.get("url", "")) or (d.get("login") or "").lower()
+    if not login:
+        return {"error": "это не ссылка на канал Twitch"}, 400
+    cmd = C.YTDLP + ["--flat-playlist", "-J", "--playlist-end", "30", f"https://www.twitch.tv/{login}/videos?filter=archives&sort=time"]
+    r = C.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=C.UTF8_ENV, timeout=60)
+    try:
+        data = json.loads(r.stdout or "{}")
+    except ValueError:
+        data = {}
+    out = []
+    for e in data.get("entries") or []:
+        vid = str(e.get("id") or "").lstrip("v")
+        if not vid:
+            continue
+        th = e.get("thumbnail") or ((e.get("thumbnails") or [{}])[-1]).get("url") or ""
+        out.append({"url": f"https://www.twitch.tv/videos/{vid}", "title": e.get("title") or vid, "duration": e.get("duration"),
+                    "thumb": th.replace("%{width}", "320").replace("%{height}", "180"), "timestamp": e.get("timestamp")})
+    if not out:
+        err = (r.stderr or "").strip().splitlines()[-1] if (r.stderr or "").strip() else ""
+        return {"error": f"У канала {login} не нашлось записей" + (f" ({err})" if err else "") + ". Возможно, записи скрыты или только для подписчиков."}, 400
+    return {"login": login, "videos": out}
+
+
+_OPEN = {}
+
+
 @route(POST, "/api/stream/open")
 def p_stream_open(h, d):
     url = d["url"].strip()
-    info = C.stream_info(url)
+    if _channel_login(url) and "/videos/" not in url:
+        return p_stream_list(h, {"url": url})
+    if url in _OPEN and _OPEN[url] in STREAMS and time.time() - STREAMS[_OPEN[url]]["t"] < 3 * 3600:
+        tok = _OPEN[url]; st = STREAMS[tok]
+        return dict(st["reply"], token=tok)
+    try:
+        info = C.stream_info(url)
+    except Exception as ex:
+        return {"error": _stream_err(ex)}, 400
     fmts = [f for f in info.get("formats") or [] if f.get("url") and f.get("vcodec") != "none"]
     if not fmts:
         return {"error": "в этой ссылке не нашлось видео"}, 400
     def score(f):
         hh = f.get("height") or 0
+        # для просмотра: со звуком, ~480p, лучше обычный mp4 (сразу в плеер), чем HLS
         return (0 if (f.get("acodec") not in (None, "none")) else 1, abs(hh - 480) if hh else 9999)
     f = sorted(fmts, key=score)[0]
     tok = uuid.uuid4().hex[:10]
     hls = "m3u8" in (f.get("protocol") or "")
-    STREAMS[tok] = {"url": url, "play": f["url"], "hls": hls, "headers": f.get("http_headers") or {},
-                    "hosts": {urllib.parse.urlparse(f["url"]).hostname}, "title": info.get("title") or "stream",
+    reply = {"title": info.get("title"), "duration": info.get("duration"), "hls": hls,
+             "src": f"/api/hls/{tok}/index.m3u8", "direct": f"/api/hls/{tok}/index.m3u8?direct=1" if hls else f["url"],
+             "heights": sorted({x.get("height") for x in fmts if x.get("height")}),
+             "uploader": info.get("uploader") or info.get("channel"), "live": info.get("is_live")}
+    STREAMS[tok] = {"url": url, "play": f["url"], "hls": hls, "headers": f.get("http_headers") or {}, "t": time.time(),
+                    "hosts": {urllib.parse.urlparse(f["url"]).hostname}, "title": info.get("title") or "stream", "reply": reply,
                     "info": {"id": info.get("id"), "timestamp": info.get("timestamp"), "duration": info.get("duration"),
                              "channel": info.get("uploader_id") or info.get("uploader") or info.get("channel")}}
-    return {"token": tok, "title": info.get("title"), "duration": info.get("duration"), "hls": hls,
-            "src": f"/api/hls/{tok}/index.m3u8", "heights": sorted({x.get("height") for x in fmts if x.get("height")}),
-            "uploader": info.get("uploader") or info.get("channel"), "live": info.get("is_live")}
+    _OPEN[url] = tok
+    return dict(reply, token=tok)
 
 
 @route(POST, "/api/stream/moments")
@@ -810,12 +878,15 @@ class H(BaseHTTPRequestHandler):
             self.send_json({"error": str(e)}, 500)
 
     def hls(self, path, q):
+        """Плейлист стрима через Cutfox (переписываем адреса), куски видео — напрямую с CDN (direct=1)
+        или через Cutfox, если CDN не пускает браузер (CORS). Отдаём потоком, без чтения всего в память."""
         tok = path.split("/")[3]
         st = STREAMS.get(tok)
         if not st:
             return self.send_json({"error": "стрим не открыт"}, 404)
         kind = path.split("/")[4] if len(path.split("/")) > 4 else "index.m3u8"
         url = st["play"] if kind == "index.m3u8" else q.get("u", "")
+        direct = q.get("direct") == "1"
         if urllib.parse.urlparse(url).hostname not in st["hosts"]:
             return self.send_json({"error": "чужой адрес"}, 403)
         hdr = dict(st.get("headers") or {})
@@ -825,18 +896,23 @@ class H(BaseHTTPRequestHandler):
             r = urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=30)
         except urllib.error.HTTPError as e:
             r = e
+        except Exception as e:
+            return self.send_json({"error": str(e)}, 502)
         ctype = r.headers.get("Content-Type", "")
         is_pl = kind in ("index.m3u8", "p") or ".m3u8" in urllib.parse.urlparse(url).path or "mpegurl" in ctype.lower()
         if st["hls"] and is_pl:
             body = r.read().decode("utf-8", "replace")
             base = r.geturl() if hasattr(r, "geturl") else url
+            dq = "&direct=1" if direct else ""
             outl = []
             for line in body.splitlines():
                 if line and not line.startswith("#"):
                     ab = urllib.parse.urljoin(base, line.strip())
                     st["hosts"].add(urllib.parse.urlparse(ab).hostname)
-                    k = "p" if ".m3u8" in urllib.parse.urlparse(ab).path else "s"
-                    line = f"/api/hls/{tok}/{k}?u=" + urllib.parse.quote(ab, safe="")
+                    if ".m3u8" in urllib.parse.urlparse(ab).path:
+                        line = f"/api/hls/{tok}/p?u=" + urllib.parse.quote(ab, safe="") + dq
+                    else:
+                        line = ab if direct else f"/api/hls/{tok}/s?u=" + urllib.parse.quote(ab, safe="")
                 elif 'URI="' in line:
                     def fix(m):
                         ab = urllib.parse.urljoin(base, m.group(1)); st["hosts"].add(urllib.parse.urlparse(ab).hostname)
@@ -849,14 +925,19 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(b))); self.send_header("Cache-Control", "no-store")
             self.end_headers(); self.wfile.write(b)
             return
-        data = r.read()
-        self.send_response(getattr(r, "status", 200))
-        for hh in ("Content-Type", "Content-Range", "Accept-Ranges"):
+        self.send_response(getattr(r, "status", None) or getattr(r, "code", 200))
+        for hh in ("Content-Type", "Content-Range", "Accept-Ranges", "Content-Length"):
             if r.headers.get(hh):
                 self.send_header(hh, r.headers[hh])
-        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            while True:
+                chunk = r.read(256 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
 
     def serve_file(self, vpath):
         p = os.path.realpath(P.resolve(vpath))

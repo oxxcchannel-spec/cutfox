@@ -95,7 +95,8 @@ def _selftest(out):
     c0 = e["clips"][0]; c0.update(out=2.0, trans={"type": "растворение", "dur": 0.5}, fx=[{"id": "kino", "k": 0.7}])
     e["clips"].append(dict(c0, id="b", start=2.0, **{"in": 2.0, "out": 4.0}, speed=1.5, filter="ярче", layout="кружок", trans={"type": "вспышка"},
                            fx=[{"id": "glow"}], kf={"s": [[0, 100], [1, 120, True]]}))
-    e["clips"].append(dict(c0, id="c", start=4.0, **{"in": 0.5, "out": 1.5}, layout="два спикера", trans=None, fx=[]))
+    e["clips"].append(dict(c0, id="c", start=4.0, **{"in": 0.5, "out": 1.5}, layout="два спикера", trans=None, fx=[],
+                           rg={"x": 0.1, "y": 0.1, "w": 0.4, "h": 0.6}, ra={"x": 0.6, "y": 0.5, "w": 0.3, "h": 0.4}))
     e["fxl"] = [{"id": "L", "start": 1.0, "dur": 1.5, "track": 3, "fx": [{"id": "vhs"}, {"id": "leak"}]}]
     e["texts"] = [{"id": "t", "start": 0.2, "dur": 1.5, "track": 4, "text": "ТЕСТ ✓", "x": 540, "y": 300, "size": 90, "color": "#FFD43B",
                    "anim": "переворот 3D", "d3": True, "kf": {"x": [[0, 300], [1, 700]]}}]

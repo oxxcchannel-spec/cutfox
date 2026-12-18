@@ -17,14 +17,14 @@
 		<div class="sp"></div>
 		<button class="btn sm" id="cliBtn" title="Заказчики: загрузка клипов на их YouTube, TikTok, Instagram">👥 Заказчики</button>
 		<button class="btn sm" id="jobsBtn" title="Задачи">⏳ <span id="jobsN">0</span></button>
-		<button class="btn sm" id="layBtn" title="Где на кадре контент и камера">▣ Раскладка</button>
+		<button class="btn sm" id="layBtn" title="Общая раскладка: где на кадре контент и камера (для одного куска — двигай прямо на видео)">▣ Раскладка</button>
 		<select id="wsSel" title="Вид окна"><option value="">⊞ Вид</option><option>Монтаж</option><option>Большой таймлайн</option><option>Большое видео</option><option>Эффекты</option><option value="клавиши">⌨ Клавиши…</option></select>
-		<button class="btn sm" id="keysBtn" title="Горячие клавиши">⌨</button>
 		<button class="btn sm" id="setBtn">⚙ Настройки</button>
 		<button class="btn sm main" id="expBtn">🎬 Экспорт</button>
 	</header>
+	<nav id="rail"></nav>
 	<section id="lib">
-		<div class="ltabs" id="ltabs"></div>
+		<div id="libHead"></div>
 		<div id="libBody"></div>
 	</section>
 	<div class="split" id="spL" title="Тяни — ширина, двойной клик — спрятать"></div>
@@ -52,6 +52,7 @@
 <script src="js/i18n.js"></script>
 <script src="js/keys.js"></script>
 <script src="js/core.js"></script>
+<script src="js/library.js"></script>
 <script src="js/timeline.js"></script>
 <script src="js/panels.js"></script>
 <script src="js/clients.js"></script>

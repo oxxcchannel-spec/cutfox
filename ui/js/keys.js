@@ -101,12 +101,12 @@ function openKeys() {
 }
 
 // ---------------------------------------------------------------- панели: перетаскиваемые границы, запоминаются
-const LAY = Object.assign({ left: 300, right: 340, tl: 0.42, hideLeft: false, hideRight: false }, (() => { try { return JSON.parse(localStorage.getItem("cf.layout") || "{}"); } catch (e) { return {}; } })());
+const LAY = Object.assign({ left: 310, right: 340, tl: 0.42, hideLeft: false, hideRight: false }, (() => { try { return JSON.parse(localStorage.getItem("cf.layout") || "{}"); } catch (e) { return {}; } })());
 function applyLayout() {
 	const app = $("#app2"); if (!app) return;
 	const L = LAY.hideLeft ? 0 : LAY.left, R = LAY.hideRight ? 0 : LAY.right;
-	app.style.gridTemplateColumns = `${L}px 6px minmax(0,1fr) 6px ${R}px`;
-	app.style.gridTemplateRows = `46px minmax(0, ${(1 - LAY.tl).toFixed(3)}fr) 6px minmax(0, ${LAY.tl.toFixed(3)}fr)`;
+	app.style.gridTemplateColumns = `64px ${L}px 6px minmax(0,1fr) 6px ${R}px`;
+	app.style.gridTemplateRows = `46px minmax(240px, ${(1 - LAY.tl).toFixed(3)}fr) 6px minmax(190px, ${LAY.tl.toFixed(3)}fr)`;
 	$("#lib").style.display = LAY.hideLeft ? "none" : ""; $("#props").style.display = LAY.hideRight ? "none" : "";
 	try { localStorage.setItem("cf.layout", JSON.stringify(LAY)); } catch (e) {}
 	dirty = true; if (window.TL) TL.resize();
@@ -114,16 +114,16 @@ function applyLayout() {
 function bindSplitters() {
 	const drag = (el, fn) => el.onpointerdown = e => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add("on");
 		el.onpointermove = m => { fn(m); applyLayout(); }; el.onpointerup = () => { el.onpointermove = null; el.classList.remove("on"); }; };
-	drag($("#spL"), m => { LAY.hideLeft = false; LAY.left = clamp(m.clientX, 200, innerWidth * 0.45); });
+	drag($("#spL"), m => { LAY.hideLeft = false; LAY.left = clamp(m.clientX - 64, 220, innerWidth * 0.45); });
 	drag($("#spR"), m => { LAY.hideRight = false; LAY.right = clamp(innerWidth - m.clientX, 240, innerWidth * 0.45); });
-	drag($("#spT"), m => { LAY.tl = clamp((innerHeight - m.clientY) / (innerHeight - 46), 0.18, 0.8); });
+	drag($("#spT"), m => { LAY.tl = clamp((innerHeight - m.clientY) / (innerHeight - 46), 0.22, 0.75); });
 	$("#spL").ondblclick = () => { LAY.hideLeft = !LAY.hideLeft; applyLayout(); };
 	$("#spR").ondblclick = () => { LAY.hideRight = !LAY.hideRight; applyLayout(); };
 	window.addEventListener("resize", applyLayout);
 	applyLayout();
 }
 const WORKSPACES = {
-	"Монтаж": { left: 300, right: 340, tl: 0.42, hideLeft: false, hideRight: false },
+	"Монтаж": { left: 310, right: 340, tl: 0.42, hideLeft: false, hideRight: false },
 	"Большой таймлайн": { left: 260, right: 300, tl: 0.6, hideLeft: false, hideRight: false },
 	"Большое видео": { left: 0, right: 320, tl: 0.3, hideLeft: true, hideRight: false },
 	"Эффекты": { left: 380, right: 380, tl: 0.38, hideLeft: false, hideRight: false },

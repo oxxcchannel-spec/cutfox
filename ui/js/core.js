@@ -42,8 +42,7 @@ async function refresh(keep) {
 	renderSide(); renderJobs();
 	if (mode === "empty" && !keep) renderMain();
 }
-let libTab = "media", lastSrcJSON = "";
-const LIBT = [["media", "🎞 Медиа"], ["fx", "✨ Эффекты"], ["trans", "◆ Переходы"], ["text", "T Текст"], ["sound", "🔊 Звуки"], ["music", "🎵 Музыка"], ["image", "🖼 ГИФ"], ["video", "🎬 Мемы"], ["local", "📁 Мои"], ["tpl", "🧩 Шаблоны"]];
+let lastSrcJSON = "";
 function renderSide() { renderHeader(); const js = JSON.stringify(SOURCES.map(s => [s.name, s.dur, s.thumb, s.proxy])); if (libTab === "media" && js !== lastSrcJSON) { lastSrcJSON = js; renderLibrary(); } }
 function renderHeader() {
 	const s = $("#edSel");
@@ -52,113 +51,6 @@ function renderHeader() {
 	const f = $("#fmtSel"); f.style.display = ED ? "" : "none"; if (ED) f.value = ED.format || "9:16";
 }
 const dragData = (el, d) => { el.draggable = true; el.ondragstart = e => { e.dataTransfer.setData("application/x-cutfox", JSON.stringify(d)); e.dataTransfer.effectAllowed = "copy"; }; };
-function renderLibrary() {
-	$("#ltabs").innerHTML = LIBT.map(([k, n]) => `<div class="ltab ${k === libTab ? "on" : ""}" data-k="${k}">${n}</div>`).join("");
-	$$("#ltabs .ltab").forEach(t => t.onclick = () => { libTab = t.dataset.k; lastResults = []; renderLibrary(); if (libTab === "local") doSearch(""); });
-	const box = $("#libBody");
-	if (libTab === "media") return viewMedia(box);
-	if (["sound", "music", "image", "video", "local"].includes(libTab)) { insKind = libTab; return viewInsPanel(box); }
-	if (libTab === "text") return viewTextPresets(box);
-	if (libTab === "trans") return viewTransLib(box);
-	if (libTab === "fx") return viewFxLib(box);
-	if (libTab === "tpl") return viewProfiles(box);
-}
-function viewMedia(box) {
-	box.innerHTML = `<div class="row"><input id="link" type="text" placeholder="Ссылка на клип, видео или запись стрима"><button class="btn main" id="addLink">＋</button></div>
-		<div class="row" style="margin-top:6px"><button class="btn" style="flex:1" id="openStream">🎥 Клип из записи стрима</button><button class="btn" id="openOut" title="Папка с готовыми видео">📂</button></div>
-		<button class="btn" style="width:100%;margin-top:6px" id="pickFiles">📂 Открыть видео с компьютера</button>
-		<button class="btn main" style="width:100%;margin-top:6px" id="openAC">⚡ Автонарезка: длинное видео → шортсы</button>
-		<div class="hint" style="margin-top:6px">Перетащи карточку на таймлайн: на <b>V1</b> — основной кусок, на <b>V2+</b> — картинка в картинке. <b>＋</b> — в конец монтажа.</div>
-		<div class="mgrid">${SOURCES.map(c => {
-			const th = c.thumb ? `background-image:url('${fileUrl(c.thumb)}');background-size:${c.cols * 100}% auto;background-position:0 0` : "";
-			return `<div class="mcard" data-s="${esc(c.name)}"><div class="mt" style="${th}" title="Перетащи на таймлайн"><button class="add" data-add>＋</button>${c.dur ? `<span class="d">${tc(c.dur)}</span>` : ""}${c.proxy ? `<span class="px" title="Есть лёгкая копия для плавного просмотра">⚡</span>` : ""}</div>
-			<div data-notr class="mn">${esc(c.name.replace(/\.[^.]+$/, ""))}</div><div class="mb2"><button class="btn" data-new>Новый монтаж</button>${c.dur > 90 ? `<button class="btn" data-ac title="Автонарезка этого видео">⚡</button>` : ""}<button class="btn" data-rm title="Убрать из «Медиа»">🗑</button></div></div>`; }).join("") || `<div class="hint">Пока пусто.</div>`}</div>`;
-	bindAdd();
-	$("#openAC").onclick = () => openAutocut({});
-	$$("#libBody [data-ac]").forEach(b => b.onclick = e => { e.stopPropagation(); openAutocut({ src: b.closest(".mcard").dataset.s }); });
-	$("#openOut").onclick = () => api("/api/open", { folder: "exports" });
-	$("#pickFiles").onclick = async () => {
-		if (!window.pywebview) return toast("Перетащи файлы в окно");
-		const paths = await pywebview.api.pick_videos(); if (!paths || !paths.length) return;
-		toast("Добавляю…"); const r = await api("/api/import", { paths }); await refresh(true); toast(`Добавлено: ${(r.names || []).length}`);
-	};
-	$$("#libBody .mcard").forEach(el => {
-		const name = el.dataset.s; dragData(el, { kind: "src", name });
-		const mk = async () => { const r = await api("/api/edit/new", { src: name }); if (r.state === "готово") { await refresh(true); openEdit(r.result); } else { startJob(r); toast("Готовлю видео…"); } };
-		el.querySelector("[data-new]").onclick = mk;
-		el.querySelector("[data-add]").onclick = e => { e.stopPropagation(); ED ? addSourceToEdit(name) : mk(); };
-		el.querySelector("[data-rm]").onclick = async e => { e.stopPropagation(); if (!confirm(`Убрать «${name}» из «Медиа»? Файл попадёт в корзину Cutfox.`)) return; await api("/api/source/delete", { src: name }); refresh(true); };
-		el.querySelector(".mt").ondblclick = () => ED ? addSourceToEdit(name) : mk();
-	});
-}
-const TPRESETS = [
-	["Обычный", { color: "#FFFFFF", size: 90, anim: "выпрыгивание" }],
-	["Жёлтый", { color: "#FFD43B", size: 100, anim: "выпрыгивание" }],
-	["На плашке", { color: "#FFFFFF", bg: "#000000", size: 80, anim: "наплыв" }],
-	["Фиолетовая плашка", { color: "#FFFFFF", bg: "#8A2BE2", size: 80, anim: "выезд слева" }],
-	["Неон", { color: "#F3E5FF", size: 110, glow: true, glow_color: "#B46CFF", anim: "размытие" }],
-	["3D объём", { color: "#FFD43B", size: 120, d3: true, d3_color: "#8A2BE2", anim: "переворот 3D" }],
-	["Красный крик", { color: "#FF3B3B", size: 130, family: "Rubik Mono One", anim: "дрожь" }],
-	["Печатная машинка", { color: "#FFFFFF", size: 70, anim: "печать" }],
-	["По словам", { color: "#FFFFFF", size: 90, anim: "по словам" }],
-	["Глитч", { color: "#FFFFFF", size: 110, family: "Rubik Glitch", anim: "глитч" }],
-	["Качание 3D", { color: "#FFFFFF", size: 100, anim: "качание 3D" }],
-	["Волна", { color: "#7DF9FF", size: 100, anim: "волна" }],
-	["Заголовок сверху", { color: "#FFFFFF", bg: "#000000", size: 70, anim: "выезд сверху", yk: 0.08 }],
-	["Подпись снизу", { color: "#FFFFFF", bg: "#000000", size: 60, anim: "наплыв", yk: 0.8 }],
-];
-function viewTextPresets(box) {
-	box.innerHTML = `<div class="hint" style="margin-top:0">Клик — текст в точку курсора, или перетащи на дорожку V2+. Двигай текст мышкой прямо на экране, колёсико — размер.</div>
-		<div class="pgrid">${TPRESETS.map(([n, p], i) => `<div class="pbtn" data-i="${i}"><b style="font-family:'${p.family || S.субтитры.шрифт}';color:${p.color};${p.bg ? `background:${p.bg};padding:0 4px;border-radius:4px` : p.glow ? `text-shadow:0 0 8px ${p.glow_color}` : p.d3 ? `text-shadow:3px 3px 0 ${p.d3_color}` : "text-shadow:2px 2px 0 #000"}">Аа</b>${n}</div>`).join("")}</div>`;
-	$$("#libBody .pbtn").forEach(b => { const p = TPRESETS[+b.dataset.i][1]; dragData(b, { kind: "text", pre: p }); b.onclick = () => { if (!ED) return toast("Сначала открой монтаж"); addText(p); }; });
-}
-function viewTransLib(box) {
-	const ic = { "вспышка": "⚡", "затемнение": "◐", "зум": "🔍", "глитч": "▦", "свайп": "≋", "вращение": "↻", "тряска": "〰", "засвет": "☀", "переворот 3D": "⟲", "пиксели удар": "▩" };
-	box.innerHTML = `<div class="hint" style="margin-top:0">Перетащи на стык ◇ двух кусков на V1 или выбери стык/кусок и нажми. Shift+клик — на все стыки.</div>
-		<div class="lsec">Наплыв — кадры смешиваются (как в Премьере)</div>
-		<div class="pgrid">${TRANS_X.map(t => `<div class="pbtn" data-t="${esc(t)}"><b>⧉</b>${esc(t)}</div>`).join("")}</div>
-		<div class="lsec">Удар — эффект прямо на стыке</div>
-		<div class="pgrid">${TRANS_P.map(t => `<div class="pbtn" data-t="${esc(t)}"><b>${ic[t] || "◆"}</b>${esc(t)}</div>`).join("")}</div>
-		<div class="row" style="margin-top:8px"><button class="btn" id="trRnd">🎲 Случайные на все стыки</button><button class="btn" id="trNone">Убрать все</button></div>`;
-	$$("#libBody .pbtn").forEach(b => { dragData(b, { kind: "trans", type: b.dataset.t }); b.onclick = e => applyTrans(b.dataset.t, e.shiftKey); });
-	$("#trRnd").onclick = () => { if (!ED) return; pushHist(); const all = TRANS_X.concat(TRANS_P); joinsJS().forEach(([i]) => { const ty = all[Math.floor(Math.random() * all.length)]; ED.clips[i].trans = { type: ty, dur: TRANS_X.includes(ty) ? 0.5 : 0.3 }; }); afterChange(); };
-	$("#trNone").onclick = () => { if (!ED) return; pushHist(); ED.clips.forEach(c => c.trans = null); afterChange(); };
-}
-function applyTrans(ty, all) {
-	if (!ED) return toast("Сначала открой монтаж");
-	const js = joinsJS(); if (!js.length) return toast("Нужно два куска встык на V1");
-	pushHist();
-	let targets = all ? js.map(([i]) => ED.clips[i]) : js.map(([i]) => ED.clips[i]).filter(c => isSelK("trans", c.id) || isSelK("clip", c.id));
-	if (!targets.length) { const j = js.slice().sort((a, b) => Math.abs(a[1] - P.t) - Math.abs(b[1] - P.t))[0]; targets = [ED.clips[j[0]]]; }
-	targets.forEach(c => c.trans = { type: ty, dur: (c.trans && c.trans.dur) || (TRANS_X.includes(ty) ? 0.5 : 0.3) }); afterChange(); toast(`Переход «${ty}»: ${targets.length} шт.`);
-}
-function viewFxLib(box) {
-	const cats = [...new Set(FXLIST.map(f => f.cat))];
-	box.innerHTML = `<div class="hint" style="margin-top:0">Клик — к выделенным кускам V1 (или к куску под курсором). Перетащи на кусок — добавить ему, на пустую дорожку V2+ — <b>слой-эффект</b> на время (как корректирующий слой в Премьере).</div>
-		${cats.map(c => `<div class="lsec">${esc(c)}</div><div class="pgrid">${FXLIST.filter(f => f.cat === c).map(f => `<div class="pbtn fxb" data-fx="${f.id}"><b class="fxi" style="${fxIconCss(f.id)}"></b>${esc(f.name)}</div>`).join("")}</div>`).join("")}
-		<div class="lsec">Голос</div><div class="pgrid">${VOICES.map(v => `<div class="pbtn" data-voice="${esc(v)}"><b>🎙</b>${esc(v)}</div>`).join("")}</div>
-		<div class="hint">Точный вид эффекта — кнопка «◎ Точный кадр» под видео (собирается как в готовом ролике).</div>`;
-	$$("#libBody [data-fx]").forEach(b => { dragData(b, { kind: "fx", id: b.dataset.fx }); b.onclick = e => applyFx(b.dataset.fx, e.shiftKey); });
-	$$("#libBody [data-voice]").forEach(b => b.onclick = e => { if (!ED) return; const l = e.shiftKey ? ED.clips : selClips(); if (!l.length) return; pushHist(); l.forEach(c => c.voice = b.dataset.voice); afterChange(); toast(`Голос «${b.dataset.voice}» → ${l.length}`); });
-}
-function fxIconCss(id) { const f = FXPREV[id]; return f && f.css ? `filter:${f.css}` : ""; }
-function applyFx(id, all) {
-	if (!ED) return toast("Сначала открой монтаж");
-	const lay = selected().filter(x => x.type === "fx");
-	if (lay.length) { pushHist(); lay.forEach(x => (x.o.fx = x.o.fx || []).push({ id, k: (FXCAT[id].p || {}).k ?? 0.7 })); afterChange(); return toast("Эффект добавлен в слой"); }
-	const l = all ? ED.clips : selClips(); if (!l.length) return addFxLayer(id, P.t);
-	pushHist(); l.forEach(c => (c.fx = c.fx || []).push(Object.assign({ id }, FXCAT[id].p || {}))); afterChange(); toast(`«${FXCAT[id].name}» → ${l.length} кусков`);
-}
-function viewProfiles(box) {
-	box.innerHTML = `<div class="hint" style="margin-top:0">Шаблон под твой контент: раскладка, субтитры, зумы, паузы, стартовые эффекты. Потом всё можно поменять.</div>
-		<div class="plist">${Object.entries(PROFILES).map(([id, p]) => `<div class="prof ${S.общее.профиль === id ? "on" : ""}" data-p="${id}"><b>${esc(p.name)}</b><span>${esc(p.desc)}</span></div>`).join("")}</div>
-		<label class="sw" style="margin-top:10px"><span>Применить и к открытому монтажу</span><input type="checkbox" id="pEd" checked></label>`;
-	$$("#libBody .prof").forEach(el => el.onclick = async () => {
-		const r = await api("/api/profile/apply", { id: el.dataset.p, edit: ED && $("#pEd").checked ? (await saveNow(), ED.id) : null });
-		S = r.settings; buildSettings(STATE); if (r.edit) { pushHist(); ED = r.edit; afterChange(false); }
-		renderLibrary(); dirty = true; toast("Шаблон: " + PROFILES[el.dataset.p].name);
-	});
-}
 
 // ================================================================== задачи
 function startJob(j) { if (!j || !j.id) { if (j && j.error) toast(j.error); return; } jobs[j.id] = j; renderJobs(); poll(j.id); }
@@ -415,12 +307,31 @@ function shakeAt(t, c) {
 	return [x, y];
 }
 let FRAME = { img: null, t: -1 };
+let LAYR = [], SUBBOX = null, BRANDBOX = null, PHOVER = null;
+function drawGuides(ctx, W, H, c) {
+	// рамки «КОНТЕНТ» / «КАМЕРА» поверх видео у выделенного куска — их можно двигать и приближать прямо тут
+	ctx.save(); ctx.lineWidth = Math.max(2, W / 360); ctx.setLineDash([W / 60, W / 90]);
+	const seen = new Set();
+	for (const r of LAYR.slice().reverse()) {
+		if (seen.has(r.key)) continue; seen.add(r.key);
+		const col = r.key === "rg" ? "#B46CFF" : "#FFD43B", hov = PHOVER && PHOVER.key === r.key;
+		ctx.strokeStyle = col; ctx.globalAlpha = hov ? 1 : 0.75; ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+		const lab = (r.key === "rg" ? "КОНТЕНТ" : "КАМЕРА") + (c[r.key] ? " · своя рамка" : "");
+		ctx.font = `700 ${W * 0.036}px Segoe UI`; const tw = ctx.measureText(lab).width + W * 0.03;
+		ctx.globalAlpha = 0.85; ctx.fillStyle = col; ctx.fillRect(r.x + 6, r.y + 6, tw, W * 0.055);
+		ctx.fillStyle = "#000"; ctx.textBaseline = "middle"; ctx.fillText(lab, r.x + 6 + W * 0.015, r.y + 6 + W * 0.0275);
+		if (hov) { ctx.globalAlpha = 1; ctx.font = `600 ${W * 0.034}px Segoe UI`; const hint = "тяни — сдвинуть · колёсико — приблизить"; const hw = ctx.measureText(hint).width + W * 0.03;
+			ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.fillRect(r.x + (r.w - hw) / 2, r.y + r.h - W * 0.085, hw, W * 0.055); ctx.fillStyle = "#fff"; ctx.fillText(hint, r.x + (r.w - hw) / 2 + W * 0.015, r.y + r.h - W * 0.0575); }
+	}
+	ctx.restore();
+}
 function drawPhone(cv, t) {
 	const [W, H] = fmtWH(); const k = Math.min(cv.width / W, cv.height / H);
 	const ctx = cv.getContext("2d"); ctx.setTransform(k, 0, 0, k, 0, 0);
 	if (FRAME.img && Math.abs(FRAME.t - t) < 0.02 && !P.playing) { ctx.drawImage(FRAME.img, 0, 0, W, H); ctx.fillStyle = "#ffd43b"; ctx.font = `600 ${W * 0.03}px Segoe UI`; ctx.fillText("◎ точный кадр", W * 0.03, H - W * 0.03); return; }
 	ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
 	if (!ED) return;
+	LAYR = []; SUBBOX = null; BRANDBOX = null;
 	const a = trackOn("V", 1) ? clipAt(t) : null;
 	if (a && !a.c.off) {
 		const v = vidFor(a.c.src);
@@ -447,6 +358,9 @@ function drawPhone(cv, t) {
 	drawTexts(ctx, t, W, H);
 	drawBrand(ctx, t, W, H);
 	drawSubs(ctx, t, W, H);
+	if (a && !P.playing && sel && sel.type === "clip" && sel.id === a.c.id) drawGuides(ctx, W, H, a.c);
+	else if (a && !P.playing && PHOVER && PHOVER.key) drawGuides(ctx, W, H, a.c);
+	if (!P.playing && PHOVER && PHOVER.sub && SUBBOX) { ctx.save(); ctx.strokeStyle = "#7DF9FF"; ctx.lineWidth = 3; ctx.setLineDash([12, 8]); ctx.strokeRect(SUBBOX.x, SUBBOX.y, SUBBOX.w, SUBBOX.h); ctx.restore(); }
 	if (ED.io && (t < ED.io[0] || t > ED.io[1])) { ctx.fillStyle = "rgba(0,0,0,.25)"; ctx.fillRect(0, 0, W, H); }
 }
 function colorCss(cc) { if (!cc) return ""; const f = []; if (cc.яркость) f.push(`brightness(${1 + cc.яркость * 0.6})`); if (cc.контраст) f.push(`contrast(${1 + +cc.контраст})`); if (cc.насыщенность) f.push(`saturate(${1 + +cc.насыщенность})`); if (cc.температура) f.push(`sepia(${Math.max(0, cc.температура) * 0.4}) hue-rotate(${-cc.температура * 12}deg)`); if (cc.оттенок) f.push(`hue-rotate(${cc.оттенок * 20}deg)`); return f.join(" "); }
@@ -480,13 +394,14 @@ function postFx(ctx, cv, fx, lt, W, H, L) {
 }
 function drawLayout(ctx, vid, c, t, W, H, css) {
 	const L = S.раскладка, G = geomJS(W, H), TOP = G.TOP, BOT = G.BOT;
-	const vw = vid.videoWidth, vh = vid.videoHeight, g = L.игра, a = L.аватар, lay = c.layout || "разделить";
+	const vw = vid.videoWidth, vh = vid.videoHeight, g = c.rg || L.игра, a = c.ra || L.аватар, lay = c.layout || "разделить";
+	const mark = (r, dx, dy, dw, dh) => { if (r === g || r === a) LAYR.push({ key: r === g ? "rg" : "ra", x: dx, y: dy, w: dw, h: dh }); };
 	const z = zoomAt(t, c), [sx, sy] = shakeAt(t, c), rot = kfAt(c, "r", t - c.start, 0);
 	if (rot) { ctx.translate(W / 2, H / 2); ctx.rotate(rot * Math.PI / 180); ctx.translate(-W / 2, -H / 2); }
 	const blurBg = (y0, hh) => { const s2 = Math.max(W / vw, hh / vh), sw = W / s2, sh = hh / s2; cheapBlur(ctx, vid, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, y0, W, hh, +L.затемнение_фона); };
-	const cover = (r, dx, dy, dw, dh, zz = true) => { const rw = r.w * vw, rh = r.h * vh; let cw = rw, ch = rw * dh / dw; if (ch > rh) { ch = rh; cw = rh * dw / dh; } const zk = zz ? z : 1; cw /= zk; ch /= zk;
+	const cover = (r, dx, dy, dw, dh, zz = true) => { mark(r, dx, dy, dw, dh); const rw = r.w * vw, rh = r.h * vh; let cw = rw, ch = rw * dh / dw; if (ch > rh) { ch = rh; cw = rh * dw / dh; } const zk = zz ? z : 1; cw /= zk; ch /= zk;
 		ctx.save(); ctx.beginPath(); ctx.rect(dx, dy, dw, dh); ctx.clip(); ctx.filter = css; ctx.drawImage(vid, r.x * vw + (rw - cw) / 2 + (zz ? sx * cw / dw : 0), r.y * vh + (rh - ch) / 2 + (zz ? sy * ch / dh : 0), cw, ch, dx, dy, dw, dh); ctx.restore(); };
-	const fit = (r, dx, dy, dw, dh) => { ctx.save(); ctx.filter = css; ctx.drawImage(vid, r.x * vw, r.y * vh, r.w * vw, r.h * vh, dx, dy, dw, dh); ctx.restore(); };
+	const fit = (r, dx, dy, dw, dh) => { mark(r, dx, dy, dw, dh); ctx.save(); ctx.filter = css; ctx.drawImage(vid, r.x * vw, r.y * vh, r.w * vw, r.h * vh, dx, dy, dw, dh); ctx.restore(); };
 	if (lay === "игра") cover(g, 0, 0, W, H);
 	else if (lay === "аватар") { if (G.land) cover(a, 0, 0, W, H, false); else { blurBg(0, H); const aw = a.w * vw, ah = a.h * vh, h2 = H * 0.78, w2 = aw / ah * h2; fit(a, (W - w2) / 2, H - h2, w2, h2); } }
 	else if (lay === "кружок") {
@@ -494,7 +409,7 @@ function drawLayout(ctx, vid, c, t, W, H, css) {
 		const D = +L.кружок_размер * Math.min(W, H) / 1080, [cx, cy] = circleXY(L, D, W, H), aw = a.w * vw, ah = a.h * vh, m = Math.min(aw, ah);
 		ctx.save(); ctx.beginPath(); ctx.arc(cx + D / 2, cy + D / 2, D / 2, 0, 7); ctx.fillStyle = L.цвет_полоски; ctx.fill();
 		ctx.beginPath(); ctx.arc(cx + D / 2, cy + D / 2, D / 2 - (+L.кружок_обводка || 0), 0, 7); ctx.clip(); ctx.filter = css;
-		ctx.drawImage(vid, a.x * vw + (aw - m) / 2, a.y * vh + (ah - m) / 2, m, m, cx, cy, D, D); ctx.restore();
+		ctx.drawImage(vid, a.x * vw + (aw - m) / 2, a.y * vh + (ah - m) / 2, m, m, cx, cy, D, D); ctx.restore(); mark(a, cx, cy, D, D);
 	}
 	else if (lay === "весь кадр") { blurBg(0, H); const ar = vw / vh; let fw, fh; if (W / H < ar) { fw = W; fh = W / ar; } else { fh = H; fw = H * ar; } cover({ x: 0, y: 0, w: 1, h: 1 }, (W - fw) / 2, (H - fh) / 2, fw, fh); }
 	else if (lay === "два спикера") { if (G.land) { cover(g, 0, 0, W / 2, H); cover(a, W / 2, 0, W / 2, H, false); } else { cover(g, 0, 0, W, TOP); cover(a, 0, TOP, W, BOT, false); } }
@@ -639,6 +554,7 @@ function drawBrand(ctx, t, W, H) {
 		if (Wd.значок && BRAND.complete && BRAND.naturalWidth) ctx.drawImage(BRAND, x, y - sz / 2, sz, sz);
 		ctx.font = `${(+Wd.размер_ника || 44) * 0.8}px '${S.субтитры.шрифт || "Montserrat ExtraBold"}'`; ctx.textBaseline = "middle"; ctx.fillStyle = "rgba(0,0,0,.6)";
 		const tx = x + (Wd.значок ? sz + 14 : 0); ctx.fillText(Wd.ник || "", tx + 4, y + 4); ctx.fillStyle = "#fff"; ctx.fillText(Wd.ник || "", tx, y);
+		BRANDBOX = { x: x - 10, y: y - sz / 2 - 10, w: (tx - x) + ctx.measureText(Wd.ник || "").width + 20, h: sz + 20 };
 		ctx.restore();
 	}
 }
@@ -659,6 +575,7 @@ function drawSubs(ctx, t, W, H) {
 	ctx.save(); ctx.translate(W / 2, y); ctx.scale(k, k);
 	ctx.font = `${px}px '${T.шрифт || "Montserrat ExtraBold"}'`; ctx.textBaseline = "middle";
 	const sp = ctx.measureText(" ").width, widths = parts.map(p => ctx.measureText(p).width);
+	{ const tw = widths.reduce((a, b) => a + b, 0) + sp * (parts.length - 1); SUBBOX = { x: W / 2 - tw / 2 - 16, y: y - px * 0.75, w: tw + 32, h: px * 1.5 }; }
 	let x = -(widths.reduce((a, b) => a + b, 0) + sp * (parts.length - 1)) / 2;
 	const sh = Math.max(4, Math.floor(T.размер / 9));
 	parts.forEach((p, i) => {
@@ -687,24 +604,62 @@ function setProp(o, p, v, lt) {
 function bindPhone() {
 	const cv = $("#ph");
 	const toC = e => { const r = cv.getBoundingClientRect(), [W, H] = fmtWH(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; };
-	const hitAt = p => [...textBoxes, ...boxes].reverse().find(b => p.x >= b.x - 20 && p.x <= b.x + b.w + 20 && p.y >= b.y - 20 && p.y <= b.y + b.h + 20);
+	const inB = (p, b, m = 0) => b && p.x >= b.x - m && p.x <= b.x + b.w + m && p.y >= b.y - m && p.y <= b.y + b.h + m;
+	const hitAt = p => [...textBoxes, ...boxes].reverse().find(b => inB(p, b, 20));
+	const layAt = p => LAYR.slice().reverse().find(r => inB(p, r));
+	const regionOf = (c, key) => c[key] || (c[key] = { ...S.раскладка[key === "rg" ? "игра" : "аватар"] });
+	cv.ondblclick = () => toggle();
+	cv.onpointermove = e => { if (e.buttons) return; const p = toC(e), h = hitAt(p); const nh = h ? null : inB(p, SUBBOX) ? { sub: 1 } : inB(p, BRANDBOX) ? { brand: 1 } : layAt(p) || null;
+		cv.style.cursor = h ? "move" : nh ? (nh.sub ? "ns-resize" : nh.brand ? "pointer" : "grab") : "default";
+		if (JSON.stringify(nh) !== JSON.stringify(PHOVER)) { PHOVER = nh; dirty = true; } };
+	cv.onpointerleave = () => { if (PHOVER) { PHOVER = null; dirty = true; } };
 	cv.onpointerdown = e => {
-		if (!ED) return; const p = toC(e), hit = hitAt(p);
-		if (!hit) return toggle();
-		selectOnly({ type: hit.type, id: hit.o.id }); panel = "props"; renderPanelTabs(); renderPanel();
-		const o = hit.o, lt = P.t - o.start, [W, H] = fmtWH();
+		if (!ED) return; const p = toC(e), hit = hitAt(p), [W, H] = fmtWH();
+		if (!hit) {
+			if (inB(p, SUBBOX)) {   // субтитры: тянуть вверх-вниз
+				pause(); const snap = JSON.stringify(ED), y0 = subY(W, H); cv.setPointerCapture(e.pointerId); let moved = false;
+				cv.onpointermove = m => { moved = true; ED.sub_y = Math.round(clamp(y0 + toC(m).y - p.y, H * 0.08, H * 0.95)); dirty = true; };
+				cv.onpointerup = () => { cv.onpointermove = null; bindPhone(); if (moved) { hist.push(snap); fut = []; saveEdit(); renderPanel(); } else { selectOnly(null); renderPanel(); } };
+				return;
+			}
+			if (inB(p, BRANDBOX)) { $("#drawer").classList.add("on"); const g = [...$$("#settings .grp")].find(x => x.querySelector("h3").textContent === "Оформление"); if (g) { g.classList.remove("closed"); g.scrollIntoView({ block: "start" }); } return; }
+			const a = clipAt(P.t);
+			if (!a) { selectOnly(null); renderPanel(); return; }
+			pause(); selectOnly({ type: "clip", id: a.c.id }); panel = "props"; renderPanelTabs(); renderPanel(); if (window.TL) TL.needStatic = true; dirty = true;
+			const L = layAt(p); if (!L) return;
+			const c = a.c, snap = JSON.stringify(ED), had = c[L.key] ? { ...c[L.key] } : null, r0 = { ...regionOf(c, L.key) }; if (!had) delete c[L.key];
+			cv.setPointerCapture(e.pointerId); let moved = false; cv.style.cursor = "grabbing";
+			cv.onpointermove = m => { const q = toC(m), r = regionOf(c, L.key); moved = true;
+				r.x = +clamp(r0.x - (q.x - p.x) / L.w * r0.w, 0, 1 - r0.w).toFixed(4); r.y = +clamp(r0.y - (q.y - p.y) / L.h * r0.h, 0, 1 - r0.h).toFixed(4); dirty = true; };
+			cv.onpointerup = () => { cv.onpointermove = null; bindPhone(); if (moved) { hist.push(snap); fut = []; saveEdit(); renderPanel(); } };
+			return;
+		}
+		pause(); selectOnly({ type: hit.type, id: hit.o.id }); panel = "props"; renderPanelTabs(); renderPanel();
+		const o = hit.o, lt = P.t - o.start;
 		const x0 = kfAt(o, "x", lt, o.x ?? W / 2), y0 = kfAt(o, "y", lt, o.y ?? H / 3), snap = JSON.stringify(ED); cv.setPointerCapture(e.pointerId); let moved = false;
 		cv.onpointermove = m => { const q = toC(m); moved = true; let nx = Math.round(x0 + q.x - p.x), ny = Math.round(y0 + q.y - p.y); if (Math.abs(nx - W / 2) < W * 0.012) nx = W / 2; if (Math.abs(ny - H / 2) < H * 0.008) ny = H / 2; setProp(o, "x", nx, lt); setProp(o, "y", ny, lt); dirty = true; };
-		cv.onpointerup = () => { cv.onpointermove = null; if (moved) { hist.push(snap); fut = []; saveEdit(); renderPanel(); } };
+		cv.onpointerup = () => { cv.onpointermove = null; bindPhone(); if (moved) { hist.push(snap); fut = []; saveEdit(); renderPanel(); } };
 	};
 	cv.onwheel = e => {
-		const hit = hitAt(toC(e)); if (!hit) return; e.preventDefault();
+		const p = toC(e), hit = hitAt(p);
+		if (!hit) {
+			const L = layAt(p), a = clipAt(P.t); if (!L || !a) return; e.preventDefault();
+			wheelUndo(); const c = a.c, r = regionOf(c, L.key), f = e.deltaY < 0 ? 0.93 : 1.075, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+			const nw = clamp(r.w * f, 0.04, 1), nh = clamp(r.h * f, 0.04, 1);
+			r.w = +nw.toFixed(4); r.h = +nh.toFixed(4); r.x = +clamp(cx - nw / 2, 0, 1 - nw).toFixed(4); r.y = +clamp(cy - nh / 2, 0, 1 - nh).toFixed(4);
+			if (!sel || sel.id !== c.id) { selectOnly({ type: "clip", id: c.id }); }
+			dirty = true; saveEditSoon(); renderPanelSoon(); return;
+		}
+		e.preventDefault(); wheelUndo();
 		const o = hit.o, lt = P.t - o.start, f = e.deltaY < 0 ? 1.06 : 0.94;
 		if ((o.kf || {}).s && o.kf.s.length) setProp(o, "s", clamp(kfAt(o, "s", lt, 100) * f, 5, 800), lt);
 		else if (hit.type === "text") o.size = clamp(Math.round(o.size * f), 20, 400); else o.w = clamp(Math.round((o.w || 600) * f), 40, 4000);
-		dirty = true; saveEdit(); renderPanelSoon();
+		dirty = true; saveEditSoon(); renderPanelSoon();
 	};
 }
+let wheelHist = 0;
+function wheelUndo() { if (Date.now() - wheelHist > 800) pushHist(); wheelHist = Date.now(); }
+const saveEditSoon = () => saveEdit();
 const renderPanelSoon = debounce(() => renderPanel(), 250);
 async function exactFrame() {
 	if (!ED) return; pause(); const t = P.t; toast("Собираю точный кадр…");
@@ -823,7 +778,7 @@ function renderMain() {
 	const has = mode === "edit" && ED;
 	const [W, H] = fmtWH(); $("#phone").style.aspectRatio = `${W} / ${H}`; const cv = $("#ph"); const sc = 540 / Math.max(W, H) * 1.6; cv.width = Math.round(W * sc / 2) * 2; cv.height = Math.round(H * sc / 2) * 2;
 	$("#pempty").classList.toggle("on", !has || (!ED.clips.length && !ED.inserts.length));
-	$("#pempty").innerHTML = has ? "Перетащи видео из «Медиа» на таймлайн" : `<div><span class="mc" style="font-size:18px;color:#fff">CUTFOX</span><br><br>1. Слева в «Медиа» вставь ссылку или перетащи видео.<br>2. На карточке — «Новый монтаж».<br>3. Режь на таймлайне, добавляй эффекты, текст, субтитры.<br>4. «🎬 Экспорт» — собрать и загрузить заказчику.</div>`;
+	$("#pempty").innerHTML = has ? "Перетащи видео из «Медиа» на таймлайн" : `<div><span class="mc" style="font-size:18px;color:#fff">CUTFOX</span><br><br>1. Слева «＋ Импорт», ссылка или «Из стрима».<br>2. На карточке видео — «＋» (новый монтаж).<br>3. Режь на таймлайне, добавляй эффекты, текст, субтитры.<br>4. «🎬 Экспорт» — собрать и загрузить заказчику.</div>`;
 	if (!has) { $("#tlwrap").innerHTML = `<div class="hintbig">Выбери монтаж вверху или создай новый из видео слева.</div>`; $("#panel").innerHTML = ""; TL.cv = null; dirty = true; return; }
 	tlMount($("#tlwrap"));
 	computeTW(); renderTimeline(); renderPanel(); seek(P.t); renderJobs(); dirty = true;
@@ -837,7 +792,6 @@ function bindShell() {
 	$("#setBtn").onclick = () => $("#drawer").classList.toggle("on");
 	$("#drClose").onclick = () => $("#drawer").classList.remove("on");
 	$("#layBtn").onclick = () => { pause(); mode = "layout"; renderMain(); };
-	$("#keysBtn").onclick = openKeys;
 	$("#cliBtn").onclick = () => openClients();
 	$("#wsSel").onchange = () => { const v = $("#wsSel").value; $("#wsSel").value = ""; if (v === "клавиши") openKeys(); else if (v) setWorkspace(v); };
 	$("#jobsBtn").onclick = () => $("#jobsPop").classList.toggle("on");
@@ -869,26 +823,3 @@ Object.assign(KEYFN, {
 	esc: () => { selectOnly(null); renderPanel(); },
 });
 
-// ================================================================== ссылки и файлы
-const isVod = u => /twitch\.tv\/videos\/|twitch\.tv\/[^/]+\/v\/|youtube\.com\/(watch|live)|youtu\.be\//i.test(u);
-let dropBound = false;
-function bindAdd() {
-	$("#addLink").onclick = async () => {
-		const url = $("#link").value.trim(); if (!url) return; $("#link").value = "";
-		if (isVod(url)) { openStreamView(url); return; }
-		startJob(await api("/api/link", { url })); toast("Скачиваю…");
-	};
-	$("#link").onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") $("#addLink").click(); };
-	$("#openStream").onclick = () => openStreamView("");
-	if (dropBound) return; dropBound = true;
-	["dragenter", "dragover"].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
-	document.addEventListener("drop", async e => {
-		if (e.target.closest && e.target.closest("#tlc")) return;
-		e.preventDefault();
-		for (const f of e.dataTransfer.files) {
-			toast("Загружаю " + f.name + "…");
-			const r = await upload("/api/upload?name=" + encodeURIComponent(f.name), f);
-			if (r.error) toast(r.error); else { await refresh(true); toast("Видео в «Медиа» — перетащи его на таймлайн"); }
-		}
-	});
-}

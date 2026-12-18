@@ -360,7 +360,8 @@ def shake_expr(e, S, T0, L, f, c, axis, lt0):
 
 def compose(e, S, c, T0, L, inp, total, W, H, BW, BH, ext=(0.0, 0.0), pad=(0.0, 0.0)):
     """Цепочка фильтров одного куска V1 → кадр W×H [lv{n}]. ext — запас для наплыва (секунды таймлайна)."""
-    Lo = S["раскладка"]; g, av = Lo["игра"], Lo["аватар"]
+    Lo = S["раскладка"]
+    g, av = c.get("rg") or Lo["игра"], c.get("ra") or Lo["аватар"]  # своя рамка у куска (двигали прямо на видео) или общая
     G = geom(S, W, H); TOP, BOT, AVH = G["TOP"], G["BOT"], G["AVH"]
     lay = c.get("layout") or "разделить"
     flt = FILTERS.get(c.get("filter") or "нет", "") + color_chain(c.get("color"))

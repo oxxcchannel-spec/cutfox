@@ -64,6 +64,8 @@ def openverse_images(q, gif=True):
     params = {"q": q, "page_size": 30}
     if gif:
         params["extension"] = "gif"
+    else:
+        params["extension"] = "jpg,png"
     d = get_json("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(params))
     out = []
     for r in d.get("results", []):
@@ -176,6 +178,7 @@ def youtube_audio(q, kind):
 
 
 def search(kind, q, S):
+    """kind: video (видео-мемы и футажи), gif, sticker, photo, sound, music. image — старое имя для gif."""
     keys = S.get("ключи", {})
     res, errors = [], []
     def tryit(name, fn):
@@ -186,14 +189,23 @@ def search(kind, q, S):
     if kind == "sound":
         tryit("Myinstants", lambda: myinstants(q))
         tryit("YouTube", lambda: youtube_audio(q, "sound"))
-    elif kind == "image":
+    elif kind in ("image", "gif"):
         if keys.get("giphy"):
             tryit("GIPHY", lambda: giphy(q, keys["giphy"]))
         else:
             tryit("GIPHY", lambda: giphy_web(q))
-        tryit("Tenor", lambda: tenor_web(q))
-        tryit("GIPHY стикеры", lambda: giphy_web(q, True))
-        tryit("Imgflip", lambda: imgflip(q))
+        if keys.get("tenor"):
+            tryit("Tenor", lambda: tenor(q, keys["tenor"]))
+        else:
+            tryit("Tenor", lambda: tenor_web(q))
+    elif kind == "sticker":
+        if keys.get("giphy"):
+            tryit("GIPHY", lambda: giphy(q, keys["giphy"], True))
+        else:
+            tryit("GIPHY", lambda: giphy_web(q, True))
+    elif kind == "photo":
+        tryit("Мем-шаблоны", lambda: imgflip(q))
+        tryit("Openverse", lambda: openverse_images(q, gif=False))
     elif kind == "video":
         tryit("YouTube", lambda: youtube_videos(q))
     elif kind == "music":
@@ -201,6 +213,27 @@ def search(kind, q, S):
     if res:
         errors = []  # если что-то нашлось — ошибки отдельных сайтов не показываем
     return {"results": res, "errors": errors}
+
+
+_PREV = {}
+
+
+def preview_url(item):
+    """Прямая ссылка, чтобы посмотреть/послушать результат прямо в Cutfox, не уходя на YouTube."""
+    url = item.get("url") or ""
+    if not ("youtube.com" in url or "youtu.be" in url):
+        return item.get("preview") or url
+    key = (url, item.get("type"))
+    if key in _PREV:
+        return _PREV[key]
+    fmt = "bestaudio[ext=m4a]/bestaudio" if item.get("type") in ("sound", "music") else "18/best[height<=480][ext=mp4][acodec!=none]/best[height<=480]"
+    r = C.run(C.YTDLP + ["--no-playlist", "-f", fmt, "-g", url], capture_output=True, text=True, encoding="utf-8", errors="replace",
+              env=C.UTF8_ENV, timeout=60)
+    lines = [x for x in (r.stdout or "").splitlines() if x.startswith("http")]
+    if not lines:
+        raise RuntimeError((r.stderr or "").strip().splitlines()[-1] if (r.stderr or "").strip() else "не получилось открыть видео")
+    _PREV[key] = lines[0]
+    return lines[0]
 
 
 # ---------------------------------------------------------------- скачивание

@@ -4,7 +4,47 @@ const LAYNAME = { "разделить": "контент + камера", "кру
 const opts = (list, v, names) => list.map(o => `<option value="${esc(o)}" ${o === (v ?? list[0]) ? "selected" : ""}>${esc((names || {})[o] || o)}</option>`).join("");
 const OPEN = Object.assign({ "Кусок": true, "Движение": true, "Эффекты": true, "Текст": true, "Звук": false, "Цвет": false, "Анимация": true, "Вставка": true }, (() => { try { return JSON.parse(localStorage.getItem("cf.sec") || "{}"); } catch (e) { return {}; } })());
 const sec = (title, body, extra = "") => `<div class="sec ${OPEN[title] === false ? "closed" : ""}" data-sec="${esc(title)}"><h4>${esc(title)}${extra}</h4><div class="sb2">${body}</div></div>`;
-function bindSecs() { $$("#panel .sec > h4").forEach(h => h.onclick = e => { if (e.target.closest("button,input,select")) return; const s = h.parentNode; s.classList.toggle("closed"); OPEN[s.dataset.sec] = !s.classList.contains("closed"); try { localStorage.setItem("cf.sec", JSON.stringify(OPEN)); } catch (x) {} }); }
+// разделы панели показываются вкладками: одна открыта, остальные — по клику (как в CapCut)
+const PTAB = (() => { try { return JSON.parse(localStorage.getItem("cf.ptab") || "{}"); } catch (e) { return {}; } })();
+function bindSecs() {
+	let secs = $$("#panel .sec"); if (!secs.length) return;
+	const ex = secs.find(x => x.dataset.sec === "Точно"); if (ex && secs.length > 1) { secs[secs.length - 1].after(ex); secs = $$("#panel .sec"); }
+	const kind = (sel && sel.type) || "edit", names = secs.map(x => x.dataset.sec);
+	let act = names.includes(PTAB[kind]) ? PTAB[kind] : names[0];
+	const bar = document.createElement("div"); bar.className = "stabs";
+	bar.innerHTML = secs.map(x => `<button data-s="${esc(x.dataset.sec)}" class="${x.dataset.sec === act ? "on" : ""}">${x.querySelector("h4").innerHTML}</button>`).join("");
+	secs[0].parentNode.insertBefore(bar, secs[0]);
+	const show = n => { act = n; secs.forEach(x => x.classList.toggle("act", x.dataset.sec === n)); bar.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.s === n)); };
+	bar.querySelectorAll("button").forEach(b => b.onclick = () => { PTAB[kind] = b.dataset.s; try { localStorage.setItem("cf.ptab", JSON.stringify(PTAB)); } catch (x) {} show(b.dataset.s); });
+	show(act);
+}
+const LAYICON = { "разделить": "⬒", "кружок": "◉", "игра": "▣", "аватар": "☺", "весь кадр": "▭", "два спикера": "⊟", "камера сверху": "⬓" };
+// маленький исходный кадр с рамками «контент» и «камера» этого куска
+function srcBoxHTML(c) {
+	const lay = c.layout || "разделить", needA = !["игра", "весь кадр"].includes(lay), needG = !["аватар", "весь кадр"].includes(lay);
+	return `<div class="msrc" id="msrc"><canvas id="msrcC"></canvas>
+		${needG ? `<div class="rect g" data-k="rg"><span>КОНТЕНТ</span><div class="h"></div></div>` : ""}${needA ? `<div class="rect a" data-k="ra"><span>КАМЕРА</span><div class="h"></div></div>` : ""}</div>
+		<div class="row wrap" style="margin-top:6px"><button class="btn xs" id="rgAll" title="Эти рамки — всем кускам из этого видео">→ всем кускам</button><button class="btn xs" id="rgGlob" title="Сделать общей раскладкой (для новых монтажей тоже)">→ по умолчанию</button><button class="btn xs" id="rgReset" ${c.rg || c.ra ? "" : "disabled"}>↺ сбросить</button></div>
+		<div class="hint" style="margin-top:4px">Или прямо на видео: тяни картинку внутри рамки, колёсико — приблизить.</div>`;
+}
+function bindSrcBox(c) {
+	const box = $("#msrc"); if (!box) return;
+	const v = vidFor(c.src), cv = $("#msrcC");
+	const place = () => { const W = box.clientWidth, H = box.clientHeight; box.querySelectorAll(".rect").forEach(e => { const k = e.dataset.k, r = c[k] || S.раскладка[k === "rg" ? "игра" : "аватар"]; Object.assign(e.style, { left: r.x * W + "px", top: r.y * H + "px", width: r.w * W + "px", height: r.h * H + "px" }); e.classList.toggle("own", !!c[k]); }); };
+	const draw = () => { if (!v || !v.videoWidth) return; box.style.aspectRatio = v.videoWidth + "/" + v.videoHeight; cv.width = 320; cv.height = Math.round(320 * v.videoHeight / v.videoWidth); cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height); place(); };
+	draw(); if (v && !v.videoWidth) v.addEventListener("loadeddata", draw, { once: true }); requestAnimationFrame(place);
+	box.querySelectorAll(".rect").forEach(el => el.onpointerdown = e => {
+		e.preventDefault(); el.setPointerCapture(e.pointerId); const k = el.dataset.k, W = box.clientWidth, H = box.clientHeight, snap = JSON.stringify(ED);
+		const r0 = { ...(c[k] || S.раскладка[k === "rg" ? "игра" : "аватар"]) }, x0 = e.clientX, y0 = e.clientY, rs = e.target.classList.contains("h");
+		el.onpointermove = m => { const dx = (m.clientX - x0) / W, dy = (m.clientY - y0) / H, r = c[k] = c[k] || { ...r0 };
+			if (rs) { r.w = clamp(r0.w + dx, .04, 1 - r0.x); r.h = clamp(r0.h + dy, .04, 1 - r0.y); } else { r.x = clamp(r0.x + dx, 0, 1 - r0.w); r.y = clamp(r0.y + dy, 0, 1 - r0.h); }
+			for (const q of ["x", "y", "w", "h"]) r[q] = Math.round(r[q] * 1000) / 1000; place(); dirty = true; };
+		el.onpointerup = () => { el.onpointermove = null; if (c[k]) { hist.push(snap); fut = []; saveEdit(); $("#rgReset").disabled = false; } };
+	});
+	$("#rgAll").onclick = () => { pushHist(); ED.clips.forEach(x => { if (x.src === c.src) { if (c.rg) x.rg = { ...c.rg }; else delete x.rg; if (c.ra) x.ra = { ...c.ra }; else delete x.ra; } }); afterChange(); toast("Рамки → всем кускам этого видео"); };
+	$("#rgGlob").onclick = () => { if (c.rg) S.раскладка.игра = { ...c.rg }; if (c.ra) S.раскладка.аватар = { ...c.ra }; saveSettings(); pushHist(); ED.clips.forEach(x => { delete x.rg; delete x.ra; }); afterChange(); toast("Сохранено как общая раскладка"); };
+	$("#rgReset").onclick = () => { pushHist(); delete c.rg; delete c.ra; afterChange(); };
+}
 let snapP = null;
 const beg = () => { if (!snapP) snapP = JSON.stringify(ED); };
 const end = () => { if (snapP) { hist.push(snapP); fut = []; } snapP = null; afterChange(); };
@@ -88,9 +128,7 @@ function editPanel(box) {
 		${ED.io ? `<span>In – Out</span><b>${fmtTC(ED.io[0], true)} – ${fmtTC(ED.io[1], true)} <button class="btn xs" id="eIO">✕</button></b>` : ""}
 		<span>Субтитры в этом монтаже</span><label class="sw" style="margin:0"><span></span><input type="checkbox" id="eSubs" ${ED.subs_off ? "" : "checked"}></label>
 		<span>Высота субтитров</span><div class="row"><input type="range" id="eSubY" min="${Math.round(H * .08)}" max="${Math.round(H * .95)}" step="2" value="${sy}"><button class="btn xs" id="eSubYr" title="Как в настройках">↺</button></div></div>
-		<div class="hint"><b>Пробел</b> плей · <b>J K L</b> назад/стоп/вперёд · <b>Ctrl+K</b> или <b>B</b> разрезать · <b>C</b> лезвие · <b>V</b> выделение · <b>Q/W</b> обрезать до курсора · <b>Shift+Del</b> удалить со сдвигом ·
-		<b>I/O</b> вход/выход · <b>M</b> маркер · <b>P</b> ключ движения · <b>Alt+перетаскивание</b> копия · <b>Ctrl+колёсико</b> масштаб · <b>⌨</b> вверху — свои клавиши.<br>
-		Двойной клик по краю панели прячет её, границы панелей тянутся мышкой.</div>`;
+		<div class="hint">Клик по видео — выбрать кусок и двигать картинку прямо на нём. Клавиши: «⊞ Вид → ⌨ Клавиши».</div>`;
 	$("#ename").onchange = () => { ED.name = $("#ename").value.trim() || ED.name; saveEdit(); setTimeout(() => refresh(true), 600); };
 	$("#ename").onkeydown = e => e.stopPropagation();
 	$("#eFmt").onchange = () => changeFormat($("#eFmt").value);
@@ -103,15 +141,19 @@ function editPanel(box) {
 function clipPanel(box, c) {
 	const s = SRC[c.src], fr = c.kind === "freeze", cc = c.color || {};
 	const CC = [["яркость", -1, 1], ["контраст", -0.8, 1], ["насыщенность", -1, 1.5], ["гамма", -0.8, 0.8], ["температура", -1, 1], ["оттенок", -1, 1], ["резкость", 0, 1], ["виньетка", 0, 1]];
-	box.innerHTML = `<div class="title">${fr ? "❄ Стоп-кадр" : "🎞 Кусок V1"} · ${fmtTC(clen(c), true)}${c.off ? " · <b style='color:var(--bad)'>выключен</b>" : ""}</div><div class="hint" style="margin:0 0 6px" data-notr>${esc(c.src)}</div>`
-		+ sec("Кусок", `<div class="grid2">
+	const SP = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
+	box.innerHTML = `<div class="ptitle"><b>${fr ? "❄ Стоп-кадр" : "🎞 Кусок"}</b><span>${fmtTC(clen(c), true)}${c.off ? " · <b style='color:var(--bad)'>выключен</b>" : ""}</span><small data-notr title="${esc(c.src)}">${esc(c.src.replace(/\.[^.]+$/, ""))}</small></div>`
+		+ sec("Видео", `<div class="lsub">Раскладка</div><div class="laygrid">${LAYOUTS.map(l => `<button class="lb ${l === (c.layout || "разделить") ? "on" : ""}" data-lay="${esc(l)}"><b>${LAYICON[l] || "▣"}</b>${esc(LAYNAME[l] || l)}</button>`).join("")}</div>
+			<div class="lsub">Что показывать из видео</div>${srcBoxHTML(c)}
+			${fr ? "" : `<div class="lsub">Скорость</div><div class="spgrid">${SP.map(v => `<button class="${Math.abs((c.speed || 1) - v) < 1e-3 ? "on" : ""}" data-sp="${v}">${v}×</button>`).join("")}</div>
+			<label class="sw" style="margin-top:6px"><span>Задом наперёд</span><input type="checkbox" data-c="reverse" ${c.reverse ? "checked" : ""}></label>`}
+			<div class="lsub">Движение и масштаб <small>◆ — анимация по времени</small></div>${kfRows(c, "clip", ["s", "x", "y", "r"])}`)
+		+ sec("Точно", `<div class="grid2">
 			<span>На таймлайне с</span><input type="number" step="0.033" data-c="start" value="${(+c.start).toFixed(3)}">
 			${fr ? `<span>Длина, с</span><input type="number" step="0.1" min="0.1" data-c="hold" value="${c.hold}">`
 				: `<span>Из исходника: начало</span><input type="number" step="0.033" data-c="in" value="${(+c.in).toFixed(3)}"><span>конец</span><input type="number" step="0.033" data-c="out" value="${(+c.out).toFixed(3)}">
 			<span>Скорость</span><div class="row"><input type="range" data-c="speed" min="0.1" max="4" step="0.05" value="${c.speed}" data-fmt="{}×" data-d="2"><b class="vv">${c.speed}×</b></div>
-			<span>Назад (реверс)</span><label class="sw" style="margin:0"><span></span><input type="checkbox" data-c="reverse" ${c.reverse ? "checked" : ""}></label>`}
-			<span>Раскладка</span><select data-c="layout">${opts(LAYOUTS, c.layout || "разделить", LAYNAME)}</select></div>`)
-		+ sec("Движение", kfRows(c, "clip", ["s", "x", "y", "r"]))
+`}</div>`)
 		+ sec("Эффекты", fxStack(c.fx), ` <small>${(c.fx || []).length || ""}</small>`)
 		+ sec("Цвет", `<div class="grid2">${CC.map(([k, a, b]) => `<span>${k}</span><div class="row"><input type="range" data-cc="${k}" min="${a}" max="${b}" step="0.02" value="${cc[k] || 0}" data-fmt="{}" data-d="2"><b class="vv">${(+(cc[k] || 0)).toFixed(2)}</b></div>`).join("")}
 			<span>Фильтр (старый)</span><select data-c="filter">${opts(FILTERS, c.filter)}</select></div><button class="btn xs" id="ccReset" style="margin-top:6px">Сбросить цвет</button>`)
@@ -120,9 +162,11 @@ function clipPanel(box, c) {
 			<span>Без звука</span><label class="sw" style="margin:0"><span></span><input type="checkbox" data-c="mute" ${c.mute ? "checked" : ""}></label>
 			<span>Голос</span><select data-c="voice">${opts(VOICES, c.voice || "нет")}</select>
 			<span>Появление / затухание, с</span><div class="row"><input type="number" step="0.1" min="0" max="5" data-c="fadein" value="${c.fadein || 0}"><input type="number" step="0.1" min="0" max="5" data-c="fadeout" value="${c.fadeout || 0}"></div></div>` + kfRows(c, "clip", ["v"])))
-		+ `<div class="row wrap" style="margin-top:10px"><button class="btn sm" id="cSplit">✂ Разрезать</button><button class="btn sm" id="cFrz">❄ Стоп-кадр</button><button class="btn sm" id="cDup">⧉ Дубль</button>
+		+ `<div class="row wrap pact"><button class="btn sm" id="cSplit">✂ Разрезать</button><button class="btn sm" id="cFrz">❄ Стоп-кадр</button><button class="btn sm" id="cDup">⧉ Дубль</button>
 			<button class="btn sm" id="cAll" title="Раскладка, эффекты, цвет, звук → всем кускам">Настройки → всем</button><button class="btn sm" id="cPip" title="Перенести на V2 как картинку в картинке">⧉ На V2</button><button class="btn sm" id="cDel">🗑</button></div>`;
-	bindSecs(); bindKf(c, "clip"); bindFx(c);
+	bindSecs(); bindKf(c, "clip"); bindFx(c); bindSrcBox(c);
+	$$("#panel [data-lay]").forEach(b => b.onclick = () => { pushHist(); c.layout = b.dataset.lay; afterChange(); });
+	$$("#panel [data-sp]").forEach(b => b.onclick = () => { pushHist(); c.speed = +b.dataset.sp; afterChange(); });
 	bindNum("#panel [data-c]", null, (i, v) => {
 		const f = i.dataset.c, sd = s && s.info ? s.info.dur : 1e9;
 		if (f === "in") c.in = clamp(v, 0, c.out - 0.05); else if (f === "out") c.out = clamp(v, c.in + 0.05, sd); else if (f === "start") c.start = Math.max(0, v);
@@ -179,9 +223,9 @@ function zoomPanel(box, z) {
 }
 // ---------------------------------------------------------------- текст
 function textPanel(box, x) {
-	box.innerHTML = `<div class="title">T Текст · V${x.track || 3}</div>
-		<textarea data-notr id="txT" rows="2">${esc(x.text)}</textarea>`
-		+ sec("Текст", `<div class="grid2">
+	box.innerHTML = `<div class="ptitle"><b>T Текст</b><span>V${x.track || 3}</span></div>
+		<textarea data-notr id="txT" rows="2" placeholder="Напиши текст">${esc(x.text)}</textarea>`
+		+ sec("Стиль", `<div class="grid2">
 		<span>Начало / длина, с</span><div class="row"><input type="number" step="0.05" data-t="start" value="${x.start}"><input type="number" step="0.05" min="0.1" data-t="dur" value="${x.dur}"><button class="btn xs" id="xNow" title="Начало в точку курсора">⇤</button></div>
 		<span>Шрифт</span><select data-t="family"><option value="">как у субтитров</option>${FONTS.map(f => `<option value="${esc(f.family)}" ${x.family === f.family ? "selected" : ""}>${esc(f.family)}</option>`).join("")}</select>
 		<span>Размер</span><div class="row"><input type="range" min="20" max="320" step="2" data-t="size" value="${x.size}" data-fmt="{}"><b class="vv">${x.size}</b></div>
@@ -194,8 +238,8 @@ function textPanel(box, x) {
 		+ sec("Анимация", `<div class="grid2"><span>Появление</span><select data-t="anim">${opts(TEXT_IN, ({ pop: "выпрыгивание", fade: "наплыв" })[x.anim] || x.anim || "выпрыгивание")}</select>
 			<span>Исчезание</span><select data-t="out">${opts(TEXT_OUT, x.out || "нет")}</select></div><button class="btn xs" id="xPrev" style="margin-top:6px">▶ Посмотреть</button>`)
 		+ sec("Движение", kfRows(x, "text", ["x", "y", "s", "r", "o"]))
-		+ `<div class="hint">Двигай текст мышкой на экране (с ключами — ставит ключ). Колёсико — размер. Новая строка — Enter.</div>
-		<div class="row" style="margin-top:8px"><button class="btn sm" id="xCenter">По центру</button><button class="btn sm" id="xDel">🗑 Удалить</button></div>`;
+		+ `<div class="hint">Текст двигается мышкой прямо на видео, колёсико — размер.</div>
+		<div class="row pact"><button class="btn sm" id="xCenter">По центру</button><button class="btn sm" id="xDel">🗑 Удалить</button></div>`;
 	bindSecs(); bindKf(x, "text");
 	$("#txT").onfocus = beg; $("#txT").oninput = () => { x.text = $("#txT").value; dirty = true; TL.needStatic = true; }; $("#txT").onchange = end; $("#txT").onkeydown = e => e.stopPropagation();
 	bindNum("#panel [data-t]", null, (i, v) => { const f = i.dataset.t; x[f] = v; if (f === "family") { x.font = "mc"; ensureFont(v); } });
@@ -235,7 +279,7 @@ function subPanel(box, ch) {
 const KIND_ICON = { sound: "🔊", image: "🖼", video: "🎬", music: "🎵", clip: "🎞" };
 function insPanel(box, o) {
 	const vis = VK(o), aud = !vis || o.kind === "video" || o.kind === "clip", key = o.key || {};
-	box.innerHTML = `<div class="title">${KIND_ICON[o.kind]} ${esc(o.title || (o.src || "").replace(/\.[^.]+$/, ""))} · ${vis ? "V" : "A"}${o.track || 2}${o.off ? " · <b style='color:var(--bad)'>выключено</b>" : ""}</div>${o.credit ? `<div class="hint" style="margin-top:0">${esc(o.credit)}</div>` : ""}`
+	box.innerHTML = `<div class="ptitle"><b>${KIND_ICON[o.kind]} ${esc((o.title || (o.src || "").replace(/\.[^.]+$/, "")).slice(0, 40))}</b><span>${vis ? "V" : "A"}${o.track || 2}${o.off ? " · <b style='color:var(--bad)'>выключено</b>" : ""}</span>${o.credit ? `<small>${esc(o.credit)}</small>` : ""}</div>`
 		+ sec("Вставка", `<div class="grid2">
 		<span>Начало, с</span><div class="row"><input type="number" step="0.033" data-i="start" value="${(+o.start).toFixed(3)}"><button class="btn xs" id="iNow" title="Начало в точку курсора">⇤</button></div>
 		${o.kind === "music" && o.full ? `<span>Длина</span><span>до конца видео <button class="btn xs" id="iFull">задать</button></span>` : `<span>Длина, с</span><input type="number" step="0.033" min="0.05" data-i="dur" value="${(+o.dur).toFixed(3)}">`}
@@ -254,7 +298,7 @@ function insPanel(box, o) {
 		+ (vis && o.kind !== "image" ? sec("Хромакей", `<div class="grid2"><span>Убрать зелёный фон</span><label class="sw" style="margin:0"><span></span><input type="checkbox" id="kOn" ${key.on ? "checked" : ""}></label>
 			<span>Цвет фона</span><input type="color" id="kCol" value="${key.color || "#00FF00"}"><span>Точность</span><input type="range" id="kSim" min="0.05" max="0.6" step="0.01" value="${key.sim ?? 0.28}"><span>Мягкость края</span><input type="range" id="kBl" min="0" max="0.4" step="0.01" value="${key.blend ?? 0.08}"></div><div class="hint">Видно в «◎ Точный кадр» и в готовом видео.</div>`) : "")
 		+ (aud ? sec("Звук", kfRows(o, "ins", ["v"])) : "")
-		+ `<div class="row wrap" style="margin-top:10px">${vis && o.mode !== "full" ? `<button class="btn sm" id="iCenter">По центру</button>` : ""}<button class="btn sm" id="iDup">⧉ Дубль</button><button class="btn sm" id="iDel">🗑 Удалить</button></div>`;
+		+ `<div class="row wrap pact">${vis && o.mode !== "full" ? `<button class="btn sm" id="iCenter">По центру</button>` : ""}<button class="btn sm" id="iDup">⧉ Дубль</button><button class="btn sm" id="iDel">🗑 Удалить</button></div>`;
 	bindSecs(); bindKf(o, "ins");
 	bindNum("#panel [data-i]", null, (i, v) => {
 		const f = i.dataset.i;
@@ -277,64 +321,6 @@ function fxLayerPanel(box, o) {
 	bindNum("#panel [data-l]", null, (i, v) => { o[i.dataset.l] = i.dataset.l === "dur" ? Math.max(0.1, v) : Math.max(0, v); });
 	$("#lAll").onclick = () => { pushHist(); o.start = 0; o.dur = +dur().toFixed(3); afterChange(); };
 	$("#lDel").onclick = () => delSel(false);
-}
-
-// ================================================================== вставки (поиск)
-let insKind = "sound", lastResults = [], previewAudio = null;
-const QUICK = {
-	sound: ["bruh", "vine boom", "wow", "fail", "скример", "ахаха", "сюрприз", "ding", "emotional damage", "whoosh"],
-	image: ["shock", "cat meme", "clown", "skull", "thinking", "suspicious", "fire", "arrow"],
-	video: ["wait what meme", "fail meme", "мем ахахах", "sad violin meme", "to be continued", "green screen explosion"],
-	music: ["phonk", "lofi", "epic", "funny", "chill", "action"], local: [],
-};
-function viewInsPanel(box) {
-	box.innerHTML = `<div class="row"><input id="iq" type="text" placeholder="${insKind === "local" ? "Фильтр по названию" : "Что искать: bruh, shock, phonk…"}"><button class="btn main" id="isearch">Найти</button></div>
-		<div class="chips">${QUICK[insKind].map(q => `<span class="chip">${esc(q)}</span>`).join("")}</div>
-		<div class="drop" id="idrop" style="padding:6px;font-size:12px">Свой звук / картинку / GIF / видео — перетащи сюда</div>
-		<div class="hint" style="margin:6px 0 0">«＋» — в точку курсора. Или перетащи карточку на нужную дорожку таймлайна.</div>
-		<div id="ires" class="res"></div>`;
-	$$("#libBody .chip").forEach(e => e.onclick = () => { $("#iq").value = e.textContent; doSearch(e.textContent); });
-	$("#isearch").onclick = () => doSearch($("#iq").value);
-	$("#iq").onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") doSearch($("#iq").value); };
-	const idrop = $("#idrop");
-	idrop.ondragover = e => { e.preventDefault(); e.stopPropagation(); idrop.classList.add("over"); };
-	idrop.ondragleave = () => idrop.classList.remove("over");
-	idrop.ondrop = async e => { e.preventDefault(); e.stopPropagation(); idrop.classList.remove("over"); for (const f of e.dataTransfer.files) { const r = await upload("/api/insert/upload?name=" + encodeURIComponent(f.name), f); if (r.error) toast(r.error); else if (ED) addInsert(r); } };
-	renderResults();
-}
-async function doSearch(q) {
-	if (insKind !== "local" && !q.trim()) return;
-	$("#ires").innerHTML = `<div class="hint">Ищу…</div>`;
-	const r = await api("/api/search?kind=" + insKind + "&q=" + encodeURIComponent(q));
-	lastResults = r.results || [];
-	if (insKind === "local" && q.trim()) lastResults = lastResults.filter(x => x.title.toLowerCase().includes(q.toLowerCase()));
-	renderResults(r.errors);
-}
-const pendingIns = {};
-function renderResults(errors) {
-	const box = $("#ires"); if (!box) return;
-	if (!lastResults.length) { box.innerHTML = errors && errors.length ? `<div class="hint" style="color:var(--bad)">${esc(errors.join("; "))}</div>` : (insKind === "image" ? `<div class="hint">Лучшие GIF — из GIPHY/Tenor: бесплатный ключ вставь в «⚙ Настройки → Вставки и ключи».</div>` : ""); return; }
-	box.innerHTML = lastResults.map((r, i) => {
-		const isA = r.type === "sound" || r.type === "music", th = r.local && r.type === "image" ? fileUrl(r.local) : r.thumb;
-		return `<div class="ri" data-ri="${i}"><div class="th" data-i="${i}" style="${th ? `background-image:url('${esc(th)}')` : ""}">${isA ? "▶" : ""}${r.dur ? `<span class="d">${fmt(r.dur)}</span>` : ""}</div>
-		<div data-notr class="tt">${esc(r.title || "без названия")}</div><div class="src" title="${esc(r.credit || "")}">${esc(r.src)}${r.credit ? " · " + esc(r.credit) : ""}</div>
-		<button class="btn" data-a="${i}">＋ Добавить</button></div>`;
-	}).join("") + (errors && errors.length ? `<div class="hint" style="grid-column:1/-1;color:var(--bad)">${esc(errors.join("; "))}</div>` : "");
-	$$("#ires .ri").forEach(el => dragData(el, { kind: "insr", item: lastResults[+el.dataset.ri] }));
-	$$("#ires .th").forEach(e => e.onclick = () => {
-		const r = lastResults[+e.dataset.i];
-		if (r.type === "sound" || r.type === "music") { if (previewAudio) previewAudio.pause(); previewAudio = new Audio(r.local ? fileUrl(r.local) : r.preview || r.url); previewAudio.play().catch(() => toast("Не проигрывается")); }
-		else if (r.type === "video" && !r.local) window.open(r.url, "_blank");
-	});
-	$$("#ires [data-a]").forEach(b => b.onclick = () => { if (!ED) return toast("Сначала открой монтаж"); dropInsertResult(lastResults[+b.dataset.a], P.t, null, b); });
-}
-async function dropInsertResult(r, at, track, btn) {
-	if (!ED) return toast("Сначала открой монтаж");
-	if (btn) { btn.disabled = true; btn.textContent = "Скачиваю…"; }
-	const j = await api("/api/insert/fetch", { item: r });
-	if (j.state === "готово") { addInsert(j.result, at, track); if (btn) { btn.textContent = "＋ Ещё раз"; btn.disabled = false; } return; }
-	if (j.error) { toast(j.error); if (btn) { btn.disabled = false; btn.textContent = "＋ Добавить"; } return; }
-	startJob(j); pendingIns[j.id] = { at, track, btn: btn || { set disabled(v) {}, set textContent(v) {} } };
 }
 
 // ================================================================== экспорт и загрузка заказчику

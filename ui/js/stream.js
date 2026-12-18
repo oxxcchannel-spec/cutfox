@@ -8,27 +8,59 @@ const parseT = v => { const p = String(v).trim().split(":").map(Number); if (p.s
 function viewStream(v) {
 	v.innerHTML = `<div style="padding-top:16px">
 		<div class="row" style="margin-bottom:10px"><div class="logo mc" style="padding:0;font-size:18px;flex:1">КЛИП ИЗ ЗАПИСИ СТРИМА</div><button class="btn" id="sBack">← ${ED ? "к монтажу" : "назад"}</button></div>
-		<div class="row"><input id="surl" type="text" placeholder="Ссылка на запись стрима: twitch.tv/videos/…"><button class="btn main" id="sopen">Открыть</button></div>
+		<div class="row"><input id="surl" type="text" placeholder="Ссылка на запись (twitch.tv/videos/…) или на канал (twitch.tv/ник) — покажу записи"><button class="btn main" id="sopen">Открыть</button></div>
 		<div class="hint">Стрим не скачивается целиком: смотришь его тут, отмечаешь начало и конец, и скачивается только этот кусок.</div>
 		<div id="sbody" style="margin-top:14px"></div></div>`;
 	$("#sBack").onclick = () => { stopLoop(); if (hlsObj) { hlsObj.destroy(); hlsObj = null; } mode = ED ? "edit" : "empty"; renderMain(); };
 	$("#sopen").onclick = openStream; $("#surl").onkeydown = e => { if (e.key === "Enter") openStream(); };
 	if (ST) { $("#surl").value = ST.url; drawStream(); }
 }
-async function openStream() {
-	const url = $("#surl").value.trim(); if (!url) return;
-	$("#sbody").innerHTML = `<div class="hint">Открываю запись…</div>`;
+async function openStream(urlArg) {
+	const url = (urlArg || $("#surl").value).trim(); if (!url) return;
+	$("#surl").value = url; stopLoop(); if (hlsObj) { hlsObj.destroy(); hlsObj = null; }
+	$("#sbody").innerHTML = `<div class="sload"><i class="spin"></i>Открываю запись… обычно 3–10 секунд</div>`;
 	const r = await api("/api/stream/open", { url });
 	if (r.error) { $("#sbody").innerHTML = `<div class="hint" style="color:var(--bad)">Не получилось: ${esc(r.error)}</div>`; return; }
+	if (r.videos) return drawVodList(r);
 	ST = { ...r, url }; cutA = null; cutB = null; drawStream();
 }
-function loadHls() { return window.Hls ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
+function drawVodList(r) {
+	$("#sbody").innerHTML = `<div class="title">Записи канала ${esc(r.login)} — выбери стрим</div>
+		<div class="vodgrid">${r.videos.map((v, i) => `<div class="vod" data-i="${i}"><div class="vt" style="${v.thumb ? `background-image:url('${esc(v.thumb)}')` : ""}">${v.duration ? `<span class="d">${hms(v.duration).replace(/\.\d$/, "")}</span>` : ""}</div>
+			<div class="vn" data-notr>${esc(v.title)}</div>${v.timestamp ? `<div class="hint" style="margin:0">${new Date(v.timestamp * 1000).toLocaleDateString()}</div>` : ""}</div>`).join("")}</div>`;
+	$$("#sbody .vod").forEach(el => el.onclick = () => openStream(r.videos[+el.dataset.i].url));
+}
+function loadHls() { return window.Hls ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement("script"); s.src = "vendor/hls.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
+function attachStream(sv) {
+	// 1) куски видео напрямую с Twitch CDN (быстро); 2) если браузер не пустили — через Cutfox
+	let viaProxy = false;
+	const wait = $("#svWait"); const hideWait = () => wait && (wait.style.display = "none");
+	sv.addEventListener("canplay", hideWait, { once: true });
+	if (!ST.hls) {
+		sv.src = ST.direct || ST.src;
+		sv.onerror = () => { if (viaProxy) { if (wait) wait.textContent = "Видео не открылось"; return; } viaProxy = true; sv.src = ST.src; };
+		return;
+	}
+	if (!window.Hls || !Hls.isSupported()) { sv.src = ST.src; return; }
+	const start = src => {
+		if (hlsObj) hlsObj.destroy();
+		hlsObj = new Hls({ maxBufferLength: 30, startFragPrefetch: true, enableWorker: true, lowLatencyMode: false, startLevel: -1 });
+		hlsObj.on(Hls.Events.ERROR, (e, d) => {
+			if (!d.fatal) return;
+			if (d.type === Hls.ErrorTypes.NETWORK_ERROR && !viaProxy) { viaProxy = true; const t = sv.currentTime; start(ST.src); sv.addEventListener("loadedmetadata", () => { if (t) sv.currentTime = t; }, { once: true }); return; }
+			if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return hlsObj.recoverMediaError();
+			if (wait) { wait.style.display = ""; wait.textContent = "Запись не грузится: " + (d.details || "ошибка сети"); }
+		});
+		hlsObj.loadSource(src); hlsObj.attachMedia(sv);
+	};
+	start(ST.direct || ST.src);
+}
 async function drawStream() {
 	stopLoop();
 	const hs = (ST.heights || []).filter(h => h >= 360);
 	$("#sbody").innerHTML = `<div class="title">${esc(ST.title || "")}${ST.duration ? " · " + hms(ST.duration) : ""}</div>
 		<div style="display:grid;grid-template-columns:1fr 300px;gap:18px;align-items:start"><div>
-		<div class="srcwrap"><video id="sv" playsinline></video></div>
+		<div class="srcwrap"><video id="sv" playsinline preload="auto"></video><div class="sload ov" id="svWait"><i class="spin"></i>Загружаю видео…</div></div>
 		<div class="ctrl"><button class="btn" id="spp">▶</button><button class="btn" data-j="-10">−10с</button><button class="btn" data-j="-2">−2с</button><button class="btn" data-j="2">+2с</button><button class="btn" data-j="10">+10с</button>
 			<div style="flex:1;position:relative"><input type="range" id="sseek" min="0" max="1000" value="0" style="width:100%"><div id="mbar"></div></div><span id="stm" class="hint" style="margin:0;width:120px;text-align:right"></span></div>
 		<div class="hint">Пробел — пауза, ← → — на 2 секунды, <b>[</b> — начало здесь, <b>]</b> — конец здесь.</div>
@@ -54,10 +86,8 @@ async function drawStream() {
 			<div class="hint">Чат: записывается во время стримов (начнётся со следующего стрима). Клипы: нужен ключ приложения Twitch в настройках. Громкость: скачается только звук записи.</div>
 			<div id="moList" class="molist">${(ST.moments || []).length ? "" : ""}</div></div>`;
 	const sv = $("#sv");
-	if (ST.hls && !sv.canPlayType("application/vnd.apple.mpegurl")) {
-		try { await loadHls(); } catch (e) { toast("Не загрузился плеер (нужен интернет)"); }
-		if (window.Hls) { if (hlsObj) hlsObj.destroy(); hlsObj = new Hls({ maxBufferLength: 20 }); hlsObj.loadSource(ST.src); hlsObj.attachMedia(sv); }
-	} else sv.src = ST.src;
+	if (ST.hls) { try { await loadHls(); } catch (e) {} }
+	attachStream(sv);
 	const vdur = () => sv.duration && isFinite(sv.duration) ? sv.duration : (ST.duration || 0);
 	$("#spp").onclick = () => sv.paused ? sv.play() : sv.pause();
 	sv.onplay = () => $("#spp").textContent = "❚❚"; sv.onpause = () => $("#spp").textContent = "▶";
