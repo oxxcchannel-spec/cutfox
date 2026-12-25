@@ -397,11 +397,11 @@ function viewAutocut(m) {
 			<div class="f"><label>Сколько шортсов<em id="acNv">${A.сколько || 6}</em></label><input type="range" id="acN" min="1" max="15" step="1" value="${A.сколько || 6}"></div>
 			<div class="f"><label>Длина шортса, с<em id="acLv">${A.длина || 35}</em></label><input type="range" id="acL" min="15" max="90" step="5" value="${A.длина || 35}"></div>
 			<div class="lsec">Как искать моменты</div>
-			<div class="row" style="flex-wrap:wrap;gap:14px">${sw("acChat", "💬 по чату", A.чат !== false)}${sw("acLoud", "🔊 по громкости", A.громкость !== false)}${sw("acWords", "🗣 по словам (долго)", A.слова)}${sw("acClips", "🎬 по клипам", A.клипы)}</div>
+			<div class="row" style="flex-wrap:wrap;gap:14px">${sw("acMarks", "🎮 по меткам из игры", A.метки !== false)}${sw("acChat", "💬 по чату", A.чат !== false)}${sw("acLoud", "🔊 по громкости", A.громкость !== false)}${sw("acWords", "🗣 по словам (долго)", A.слова)}${sw("acClips", "🎬 по клипам", A.клипы)}</div>
 			<div class="lsec">Что получить</div>
 			<label class="sw"><span>Сразу собрать видео (иначе — только монтажи, проверишь и соберёшь сам)</span><input type="checkbox" id="acRender" ${A.собирать ? "checked" : ""}></label>
 			<button class="btn main" id="acGo" style="width:100%;margin-top:10px">⚡ Нарезать</button>
-			<div class="hint">Чат и клипы работают только для записей Twitch. Скачиваются только нужные куски, не всё видео.</div>
+			<div class="hint">Метки из игры ставит мод Aurora HUD: клавиша Ё, смерти, тотемы и убийства. Они работают и для записей OBS, если не менять имя файла. Чат и клипы работают только для записей Twitch. Скачиваются только нужные куски, не всё видео.</div>
 		</div><div id="acRes" style="margin-top:12px"></div></div>`;
 	$("#acBack").onclick = () => { mode = ED ? "edit" : "empty"; renderMain(); };
 	$("#acN").oninput = e => $("#acNv").textContent = e.target.value; $("#acL").oninput = e => $("#acLv").textContent = e.target.value;
@@ -411,8 +411,8 @@ function viewAutocut(m) {
 	$("#acGo").onclick = async () => {
 		const url = $("#acUrl").value.trim(), src = $("#acSrc").value;
 		if (!url && !src) return toast("Вставь ссылку или выбери видео");
-		const body = { url, src, count: +$("#acN").value, length: +$("#acL").value, chat: $("#acChat").checked, loud: $("#acLoud").checked, words: $("#acWords").checked, clips: $("#acClips").checked, render: $("#acRender").checked };
-		S.автонарезка = { сколько: body.count, длина: body.length, собирать: body.render, чат: body.chat, громкость: body.loud, слова: body.words, клипы: body.clips };
+		const body = { url, src, count: +$("#acN").value, length: +$("#acL").value, marks: $("#acMarks").checked, chat: $("#acChat").checked, loud: $("#acLoud").checked, words: $("#acWords").checked, clips: $("#acClips").checked, render: $("#acRender").checked };
+		S.автонарезка = { сколько: body.count, длина: body.length, собирать: body.render, чат: body.chat, громкость: body.loud, слова: body.words, клипы: body.clips, метки: body.marks };
 		const j = await api("/api/autocut", body); if (j.error) return toast(j.error);
 		startJob(j); $("#acRes").innerHTML = `<div class="hint">Нарезаю… Прогресс — в «задачах» вверху. Окно можно закрыть.</div>`;
 	};

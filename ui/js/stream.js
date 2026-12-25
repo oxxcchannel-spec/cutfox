@@ -77,6 +77,7 @@ async function drawStream() {
 		</div></div>
 		<div class="card" style="margin-top:12px"><div class="title">⭐ Найти лучшие моменты</div>
 			<div class="row" style="flex-wrap:wrap;gap:14px">
+				<label class="sw" style="margin:0;gap:6px" title="Моменты, которые ты отметил в Minecraft с модом Aurora HUD"><span>🎮 по меткам из игры</span><input type="checkbox" id="moMarks" checked></label>
 				<label class="sw" style="margin:0;gap:6px"><span>💬 по чату</span><input type="checkbox" id="moChat" checked></label>
 				<label class="sw" style="margin:0;gap:6px"><span>🔊 по громкости</span><input type="checkbox" id="moLoud" checked></label>
 				<label class="sw" style="margin:0;gap:6px"><span>🎬 по клипам</span><input type="checkbox" id="moClips"></label>
@@ -118,7 +119,7 @@ async function drawStream() {
 	$("#moKw").onkeydown = e => e.stopPropagation();
 	$("#moAC").onclick = () => { stopLoop(); sv.pause(); openAutocut({ url: ST.url }); };
 	$("#moGo").onclick = async () => {
-		const j = await api("/api/stream/moments", { token: ST.token, chat: $("#moChat").checked, loud: $("#moLoud").checked, clips: $("#moClips").checked, words: $("#moWords").checked, keywords: $("#moKw").value });
+		const j = await api("/api/stream/moments", { token: ST.token, marks: $("#moMarks").checked, chat: $("#moChat").checked, loud: $("#moLoud").checked, clips: $("#moClips").checked, words: $("#moWords").checked, keywords: $("#moKw").value });
 		if (j.error) return toast(j.error);
 		startJob(j); ST.moJob = j.id; $("#moList").innerHTML = `<div class="hint">Ищу… прогресс — слева внизу.</div>`;
 	};

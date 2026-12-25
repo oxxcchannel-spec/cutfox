@@ -1085,5 +1085,8 @@
  "Не получилось: {0}": "Failed: {0}",
  "Запись не грузится: {0}": "VOD doesn't load: {0}",
  "Видео не открылось": "Video didn't open",
- "Не открылось: {0}": "Didn't open: {0}"
+ "Не открылось: {0}": "Didn't open: {0}",
+ "🎮 по меткам из игры": "🎮 by in-game marks",
+ "Моменты, которые ты отметил в Minecraft с модом Aurora HUD": "Moments you marked in Minecraft with the Aurora HUD mod",
+ "Метки из игры ставит мод Aurora HUD: клавиша Ё, смерти, тотемы и убийства. Они работают и для записей OBS, если не менять имя файла. Чат и клипы работают только для записей Twitch. Скачиваются только нужные куски, не всё видео.": "In-game marks come from the Aurora HUD mod: the ` key, deaths, totems and kills. They also work for OBS recordings if you keep the file name. Chat and clips only work for Twitch recordings. Only the needed pieces are downloaded, not the whole video."
 }

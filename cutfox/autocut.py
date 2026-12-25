@@ -39,9 +39,9 @@ def run(opts, on_line=C.log, on_progress=None):
     do_render = bool(opts.get("render", A.get("собирать")))
     url, src = (opts.get("url") or "").strip(), opts.get("src")
     mo_opts = {"chat": opts.get("chat", True), "loud": opts.get("loud", True), "words": opts.get("words", False),
-               "clips": opts.get("clips", False), "keywords": [w.strip() for w in str(opts.get("keywords") or S["моменты"]["слова"]).split(",") if w.strip()],
+               "clips": opts.get("clips", False), "marks": opts.get("marks", True), "keywords": [w.strip() for w in str(opts.get("keywords") or S["моменты"]["слова"]).split(",") if w.strip()],
                "channel": S["общее"].get("канал") or "", "max": count * 2, "gap": length + 5}
-    if not (mo_opts["loud"] or mo_opts["words"] or mo_opts["chat"] or mo_opts["clips"]):
+    if not (mo_opts["loud"] or mo_opts["words"] or mo_opts["chat"] or mo_opts["clips"] or mo_opts["marks"]):
         mo_opts["loud"] = True
     on_line("Ищу лучшие моменты…")
     if url:
@@ -55,9 +55,12 @@ def run(opts, on_line=C.log, on_progress=None):
         dur = float(pr["info"]["dur"])
         title = os.path.splitext(src)[0]
         mo_opts["chat"] = mo_opts["clips"] = False
-        if not (mo_opts["loud"] or mo_opts["words"]):
+        start, exact = M.record_start(path, dur)
+        if mo_opts["marks"] and not exact and M.marks(start, dur):
+            on_line("Время начала записи беру по дате файла — метки могут немного сдвинуться")
+        if not (mo_opts["loud"] or mo_opts["words"] or mo_opts["marks"] and M.marks(start, dur)):
             mo_opts["loud"] = True
-        mo = M.find(None, {"duration": dur, "id": "local"}, mo_opts, S, on_line, lambda p: prog(p * 0.25), wav=_local_wav(path, on_line))
+        mo = M.find(None, {"duration": dur, "id": "local", "timestamp": start}, mo_opts, S, on_line, lambda p: prog(p * 0.25), wav=_local_wav(path, on_line))
     else:
         raise RuntimeError("нужна ссылка на запись или видео из «Медиа»")
     prog(0.25)

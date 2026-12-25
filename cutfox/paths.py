@@ -37,6 +37,7 @@ THUMBS = os.path.join(CACHE, "thumbs")
 STREAM_CACHE = os.path.join(CACHE, "streams")
 PREVIEW = os.path.join(CACHE, "preview")
 CHAT = os.path.join(DATA, "chat")
+MARKS = os.path.join(DATA, "marks")
 USER_FONTS = os.path.join(DATA, "fonts")
 LOGS = os.path.join(DATA, "logs")
 
@@ -105,7 +106,7 @@ def runtime_id():
 
 
 def ensure():
-    for d in (DATA, MODELS, CACHE, THUMBS, STREAM_CACHE, PREVIEW, CHAT, USER_FONTS, LOGS,
+    for d in (DATA, MODELS, CACHE, THUMBS, STREAM_CACHE, PREVIEW, CHAT, MARKS, USER_FONTS, LOGS,
               WORK, MEDIA, EXPORTS, PROJECTS, INSERTS):
         os.makedirs(d, exist_ok=True)
 

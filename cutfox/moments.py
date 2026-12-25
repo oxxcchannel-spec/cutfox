@@ -3,11 +3,12 @@
 
 Сигналы (каждый по желанию):
   чат     — всплески сообщений и смеха в записанном чате (chatlog.py пишет его во время стрима);
+  метки   — моменты, отмеченные во время игры (мод Aurora HUD пишет их в marks);
   клипы   — где зрители делали клипы (официальный Twitch API, нужен свой ключ приложения);
   громкость — крики, смех, взрывы (скачивается только звук записи);
   слова   — ключевые слова в речи (распознавание звука записи, долго).
 """
-import glob, json, math, os, re, urllib.parse, urllib.request, wave
+import datetime, glob, json, math, os, re, urllib.parse, urllib.request, wave
 
 from . import core as C
 from . import paths as P
@@ -58,6 +59,42 @@ def chat_signal(vod_ts, dur, on_line):
                     samples.setdefault(i, []).append(m.get("m", "")[:40])
     on_line(f"Чат: {n} сообщений за время записи")
     return (b, samples) if n else (None, {})
+
+
+# ---------------------------------------------------------------- метки из игры
+MARKS = {  # вид: (вес, значок, на сколько секунд раньше само событие)
+    "manual": (6.0, "⭐", 4.0), "kill": (3.0, "⚔", 0.0), "death": (3.0, "💀", 0.0), "totem": (2.5, "🛡", 0.0), "enemy_totem": (2.0, "🛡", 0.0)}
+
+
+def marks(start_ts, dur):
+    """Метки, попавшие в запись: [(секунда записи, вес, подпись)]."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(P.MARKS, "*.jsonl"))):
+        with open(f, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    m = json.loads(line); t = float(m["t"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                w, ic, back = MARKS.get(m.get("kind"), (2.0, "🎮", 0.0))
+                off = t - start_ts
+                if 0 <= off < dur:
+                    out.append((max(0.0, off - back), w, f"{ic} {m.get('text') or 'метка из игры'}"))
+    return sorted(out)
+
+
+_REC = re.compile(r"(20\d\d)-(\d\d)-(\d\d)[ _T](\d\d)[-:.](\d\d)[-:.](\d\d)")
+
+
+def record_start(path, dur):
+    """Когда началась запись с диска. OBS пишет время начала в имя файла; иначе — время файла минус длина."""
+    m = _REC.search(os.path.basename(path))
+    if m:
+        try:
+            return datetime.datetime(*map(int, m.groups())).timestamp(), True
+        except ValueError:
+            pass
+    return os.path.getmtime(path) - dur, False
 
 
 # ---------------------------------------------------------------- клипы (официальный Twitch API)
@@ -152,6 +189,7 @@ def words_signal(wav, dur, keywords, S, on_line, on_progress):
 
 # ---------------------------------------------------------------- всё вместе
 def find(url, info, opts, S, on_line=C.log, on_progress=None, wav=None):
+    """info.timestamp — время начала записи (Unix), по нему ложатся чат и метки из игры."""
     dur = float(info.get("duration") or 0)
     vid = str(info.get("id") or "vod")
     vod_ts = float(info.get("timestamp") or 0)
@@ -176,6 +214,16 @@ def find(url, info, opts, S, on_line=C.log, on_progress=None, wav=None):
                         total[i] += v * weight["chat"]; why[i].append("💬 чат оживился" + (": «" + samples.get(i, [""])[0] + "»" if samples.get(i) else ""))
             else:
                 on_line("Чат: за время этой записи сообщений не записано (запись чата работает со следующих стримов)")
+    marked = {}
+    if opts.get("marks", True) and vod_ts:
+        got = marks(vod_ts, dur)
+        for t, w, text in got:
+            i = min(n - 1, int(t / BIN))
+            total[i] += w; why[i].append(text); marked.setdefault(i, t)
+        if got:
+            on_line(f"Метки из игры: {len(got)}")
+        elif os.path.isdir(P.MARKS) and os.listdir(P.MARKS):
+            on_line("Метки из игры: за время этой записи их нет")
     if (opts.get("loud") or opts.get("words")) and not wav:
         wav = vod_audio(url, vid, on_line)
     if opts.get("loud"):
@@ -208,7 +256,7 @@ def find(url, info, opts, S, on_line=C.log, on_progress=None, wav=None):
         if any(abs(i - j) * BIN < float(opts.get("gap") or 30) for j in picked):
             continue
         picked.append(i)
-    out = [{"t": round(i * BIN, 1), "score": round(total[i], 2), "why": list(dict.fromkeys(why[i]))[:4]} for i in picked]
+    out = [{"t": round(marked.get(i, i * BIN), 1), "score": round(total[i], 2), "why": list(dict.fromkeys(why[i]))[:4]} for i in picked]
     out.sort(key=lambda m: m["t"])
     on_line(f"Найдено моментов: {len(out)}")
     return out

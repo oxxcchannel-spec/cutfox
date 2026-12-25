@@ -368,6 +368,7 @@ def p_moments(h, d):
     from . import moments as MO
     st = STREAMS[d["token"]]
     opts = {k: d.get(k) for k in ("chat", "loud", "words", "clips", "max")}
+    opts["marks"] = d.get("marks", True)
     opts["keywords"] = [k for k in re.split(r"[,\n]", d.get("keywords") or "") if k.strip()]
     opts["channel"] = (C.load_settings()["общее"].get("канал") or st["info"].get("channel") or "").lower()
     return J.new_job("моменты", st["title"], lambda line, prog: MO.find(st["url"], st["info"], opts, C.load_settings(), line, prog))
@@ -391,7 +392,7 @@ def p_autocut(h, d):
     if not (d.get("url") or d.get("src")):
         return {"error": "вставь ссылку на запись или выбери видео"}, 400
     S = C.load_settings(); A = S.setdefault("автонарезка", {})
-    for k, kk in (("count", "сколько"), ("length", "длина"), ("render", "собирать"), ("chat", "чат"), ("loud", "громкость"), ("words", "слова"), ("clips", "клипы")):
+    for k, kk in (("count", "сколько"), ("length", "длина"), ("render", "собирать"), ("chat", "чат"), ("loud", "громкость"), ("words", "слова"), ("clips", "клипы"), ("marks", "метки")):
         if k in d:
             A[kk] = d[k]
     C.save_settings(S)
